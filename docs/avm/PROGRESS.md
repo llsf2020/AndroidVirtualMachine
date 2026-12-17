@@ -69,7 +69,14 @@ Update this file in the same commit as the work it describes.
   - [ ] step 3: turn on in the app's rootless engine after a device boot
 - [x] Slot APK design: process model, IPC, instance ↔ slot assignment
       ([SLOTS.md](SLOTS.md)).
-- [ ] Slot APK implementation.
+- [ ] Slot APK implementation ([SLOTS.md §7](SLOTS.md#7-implementation-order)):
+  - [x] step 1: `slot/` module (flavors slot1…slot4), `SlotService` with
+        `ISlot` AIDL, signature permission `SLOT_CONTROL` (declared by the
+        app and every slot), caller-uid check; CI builds slot1.
+  - [ ] step 2: `VineRuntime.openDisplay(fd)`, slot transport for `HelperClient`
+  - [ ] step 3: ROM import, start/stop/display/input end to end
+  - [ ] step 4: events, snapshots, app list, shortcuts
+  - [ ] step 5: hardware-bridge forwarding
 - [ ] Device profiles (DESIGN §4).
 
 ## Phase 3 and later

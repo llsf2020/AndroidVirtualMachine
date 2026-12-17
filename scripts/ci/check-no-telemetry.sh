@@ -4,7 +4,13 @@
 # attribution SDK. Run from the repository root after Gradle is set up.
 set -euo pipefail
 
-configs=(releaseRuntimeClasspath debugRuntimeClasspath)
+# project:configuration pairs: the app and the slot APKs (docs/avm/SLOTS.md).
+configs=(
+  app:releaseRuntimeClasspath
+  app:debugRuntimeClasspath
+  slot:slot1ReleaseRuntimeClasspath
+  slot:slot1DebugRuntimeClasspath
+)
 
 # group:artifact prefixes, matched against "group:artifact" in the resolved graph.
 denylist=(
@@ -55,8 +61,8 @@ denylist=(
 
 tmp="$(mktemp)"
 trap 'rm -f "$tmp"' EXIT
-for c in "${configs[@]}"; do
-  ./gradlew -q :app:dependencies --configuration "$c" >>"$tmp"
+for pc in "${configs[@]}"; do
+  ./gradlew -q ":${pc%%:*}:dependencies" --configuration "${pc#*:}" >>"$tmp"
 done
 
 # Lines look like "+--- group:artifact:version" or "\--- group:artifact -> version".

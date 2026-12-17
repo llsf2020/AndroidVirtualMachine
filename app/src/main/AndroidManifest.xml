@@ -1,6 +1,13 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
+    <!-- Slot APKs (docs/avm/SLOTS.md): signature permission to control them.
+         Declared here as well as in each slot so install order does not matter. -->
+    <permission
+        android:name="org.androidvirtualmachine.permission.SLOT_CONTROL"
+        android:protectionLevel="signature" />
+    <uses-permission android:name="org.androidvirtualmachine.permission.SLOT_CONTROL" />
+
     <!-- Storage access for ROM images and VM data -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />

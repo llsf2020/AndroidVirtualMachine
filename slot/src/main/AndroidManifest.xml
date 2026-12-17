@@ -1,0 +1,38 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Only packages signed with AVM's key may control a slot. The AVM app
+         declares the same permission, so install order does not matter. -->
+    <permission
+        android:name="org.androidvirtualmachine.permission.SLOT_CONTROL"
+        android:protectionLevel="signature" />
+
+    <!-- No dangerous permissions: camera, location etc. stay in AVM and are forwarded. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <!-- To resolve the controller's uid (SlotService.enforceCaller). -->
+    <queries>
+        <package android:name="org.androidvirtualmachine" />
+        <package android:name="org.androidvirtualmachine.debug" />
+    </queries>
+
+    <application
+        android:allowBackup="false"
+        android:hasFragileUserData="true"
+        android:icon="@android:drawable/sym_def_app_icon"
+        android:label="@string/slot_label">
+
+        <service
+            android:name=".SlotService"
+            android:exported="true"
+            android:foregroundServiceType="specialUse"
+            android:permission="org.androidvirtualmachine.permission.SLOT_CONTROL">
+            <property
+                android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
+                android:value="Runs one isolated AVM virtual machine" />
+        </service>
+    </application>
+</manifest>
