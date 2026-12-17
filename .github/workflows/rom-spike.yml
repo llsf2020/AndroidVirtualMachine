@@ -86,6 +86,8 @@ jobs:
 
       - name: Install repo + git-lfs
         run: |
+          # packages.microsoft.com intermittently answers 403; we need nothing from it.
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* /etc/apt/sources.list.d/azure-cli.*
           sudo apt-get update -qq
           sudo apt-get install -y -qq repo git-lfs libxml2-utils >/dev/null
           git config --global user.name "AVM CI"
