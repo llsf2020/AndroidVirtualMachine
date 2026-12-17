@@ -25,8 +25,9 @@ android {
         for (n in 1..slotCount) {
             create("slot$n") {
                 dimension = "slot"
-                // org.androidvirtualmachine.slot1, slot2, ...
-                applicationIdSuffix = "$n"
+                // org.androidvirtualmachine.slot1, slot2, ... (a suffix would get a
+                // leading dot, and a package segment may not start with a digit)
+                applicationId = "org.androidvirtualmachine.slot$n"
                 resValue("string", "slot_label", "AVM slot $n")
                 buildConfigField("int", "SLOT_NUMBER", "$n")
             }
