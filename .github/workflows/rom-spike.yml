@@ -61,9 +61,10 @@ jobs:
           sudo apt-get clean
           df -h / /mnt 2>/dev/null
 
-      - name: Pool root + /mnt into one LVM volume at /aosp
+      - name: Pool disks into LVM; btrfs with zstd compression at /aosp
         run: |
           set -euo pipefail
+          sudo apt-get install -y -qq btrfs-progs btrfs-compsize >/dev/null 2>&1 || true
           root_gb=$(( $(df --output=avail -B1G / | tail -1) - 6 ))
           sudo fallocate -l "${root_gb}G" /pv-root.img
           pvs="$(sudo losetup --find --show /pv-root.img)"
@@ -74,15 +75,16 @@ jobs:
           fi
           sudo pvcreate -q $pvs
           sudo vgcreate -q build $pvs
+          # Swap on its own LV (a swapfile on btrfs must be nocow and uncompressed).
+          sudo lvcreate -q -L 12G -n swap build
+          sudo mkswap -q /dev/build/swap && sudo swapon /dev/build/swap
           sudo lvcreate -q -l 100%FREE -n aosp build
-          sudo mkfs.ext4 -q -m 0 -O ^has_journal /dev/build/aosp
+          # Source and build intermediates compress roughly 2-3x with zstd.
+          sudo mkfs.btrfs -q -f -m single -d single /dev/build/aosp
           sudo mkdir -p /aosp
-          sudo mount -o noatime /dev/build/aosp /aosp
+          sudo mount -o noatime,compress-force=zstd:1,space_cache=v2 /dev/build/aosp /aosp
           sudo chown "$(id -u):$(id -g)" /aosp
-          # 16 GB swap: soong/kati analysis alone wants more than the runner's 16 GB RAM
-          sudo fallocate -l 16G /aosp/swapfile && sudo chmod 600 /aosp/swapfile
-          sudo mkswap -q /aosp/swapfile && sudo swapon /aosp/swapfile
-          { echo "## Pooled volume"; echo '```'; df -h /aosp; free -g; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+          { echo "## Pooled volume (btrfs, zstd:1)"; echo '```'; df -h /aosp; free -g; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Install repo + git-lfs
         run: |
@@ -95,7 +97,17 @@ jobs:
           git config --global color.ui false
           git lfs install --skip-repo
 
-      - name: Sync AOSP (depth 1) + redroid
+      - name: Fetch redroid patches
+        run: |
+          set -euo pipefail
+          git clone -q https://github.com/remote-android/redroid-patches.git /aosp/redroid-patches
+          git -C /aosp/redroid-patches checkout -q "$REDROID_PATCHES_SHA"
+          # Projects that get patches keep their git objects (git am needs them).
+          (cd "/aosp/redroid-patches/${{ inputs.aosp_tag }}" && \
+            find . -name '*.patch' -printf '%h\n' | sed 's|^\./||' | sort -u) > /aosp/patched.txt
+          echo "patched projects: $(wc -l < /aosp/patched.txt)"
+
+      - name: Sync AOSP (depth 1) + redroid in batches, dropping git objects
         run: |
           set -euo pipefail
           t0=$(date +%s)
@@ -106,30 +118,38 @@ jobs:
             -b "${{ inputs.redroid_branch }}"
           git -C .repo/local_manifests checkout -q "$LOCAL_MANIFESTS_SHA" || \
             echo "::warning::local_manifests pin not on branch ${{ inputs.redroid_branch }}; using branch head"
-          repo sync -q -c -j16 --no-tags --no-clone-bundle --optimized-fetch --force-sync --fail-fast
+          # "path : name" per project. A full sync keeps every object store AND
+          # every checkout at once (run 1 hit ENOSPC); in batches, the objects of
+          # all but the patched projects go as soon as their checkout exists.
+          repo list > /aosp/projects.txt
+          echo "projects: $(wc -l < /aosp/projects.txt)"
+          awk -F' : ' '{print $1}' /aosp/projects.txt | split -l 100 - /aosp/batch.
+          for b in /aosp/batch.*; do
+            repo sync -q -c -j8 --no-tags --no-clone-bundle --optimized-fetch --force-sync --fail-fast $(cat "$b")
+            while read -r p; do
+              grep -qxF "$p" /aosp/patched.txt && continue
+              name=$(awk -F' : ' -v p="$p" '$1 == p {print $2; exit}' /aosp/projects.txt)
+              rm -rf "$p/.git" ".repo/projects/$p.git" ".repo/project-objects/$name.git"
+            done < "$b"
+            echo "$(basename "$b"): $(df -h /aosp | awk 'NR==2{print $3" used, "$4" free"}')"
+          done
           echo "SYNC_MIN=$(( ($(date +%s) - t0) / 60 ))" >> "$GITHUB_ENV"
 
       - name: Apply redroid patches
         run: |
           set -euo pipefail
-          git clone -q https://github.com/remote-android/redroid-patches.git /aosp/redroid-patches
-          git -C /aosp/redroid-patches checkout -q "$REDROID_PATCHES_SHA"
           /aosp/redroid-patches/apply-patch.sh "$SRC" "${{ inputs.aosp_tag }}" | tee /aosp/patch.log
           if grep -q "ERROR" /aosp/patch.log; then echo "::error::a redroid patch failed to apply"; exit 1; fi
+          # Now the remaining object stores can go too.
+          rm -rf "$SRC/.repo/project-objects" "$SRC/.repo/projects"
 
-      - name: Measure source, then drop git objects
+      - name: Measure source
         run: |
-          set -euo pipefail
-          cd "$SRC"
-          before=$(du -sh --exclude=.repo . | cut -f1); repo_meta=$(du -sh .repo | cut -f1)
-          # Patched worktrees are all we build from; the object stores are dead weight from here on.
-          rm -rf .repo/project-objects .repo/projects
-          after=$(df -h /aosp | awk 'NR==2{print $3" used, "$4" free"}')
           {
             echo "## Source"
             echo "- sync took ${SYNC_MIN} min"
-            echo "- checkout (without .repo): $before; .repo (git objects): $repo_meta"
-            echo "- /aosp after dropping objects: $after"
+            echo "- on disk: $(df -h /aosp | awk 'NR==2{print $3" used, "$4" free"}')"
+            echo '```'; sudo compsize -x "$SRC" 2>/dev/null | head -8; echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
       - name: Build (stops before the job limit)
@@ -161,17 +181,26 @@ jobs:
       - name: Report
         if: always()
         run: |
+          set +e
           progress=$(grep -oE '\[ *[0-9]+% [0-9]+/[0-9]+' /aosp/build.log 2>/dev/null | tail -1)
           {
             echo "## Build"
             echo "- exit code: ${BUILD_RC:-not run} (124/130 = stopped by the time budget)"
             echo "- ran for: ${BUILD_MIN:-0} min"
             echo "- last progress: ${progress:-none}"
-            echo "## Disk at the end"; echo '```'; df -h /aosp; du -sh "$SRC/out" 2>/dev/null; echo '```'
+            echo "## Disk at the end"; echo '```'; df -h /aosp; echo '```'
+            echo "### Largest top-level source dirs (apparent size)"; echo '```'
+            (cd "$SRC" 2>/dev/null && du -s --apparent-size -BG -- */ .repo 2>/dev/null | sort -rn | head -15)
+            echo '```'
+            echo "### Largest dirs two levels down"; echo '```'
+            (cd "$SRC" 2>/dev/null && du -s --apparent-size -BG -- */*/ 2>/dev/null | sort -rn | head -25)
+            echo '```'
+            echo "### Compression"; echo '```'; sudo compsize -x /aosp 2>/dev/null | head -8; echo '```'
             echo "## Last build log lines"; echo '```'; tail -40 /aosp/build.log 2>/dev/null; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-          tail -40 /aosp/build.log 2>/dev/null || true
-          mkdir -p /tmp/report && cp /aosp/build.log /aosp/patch.log /tmp/report/ 2>/dev/null || true
+          mkdir -p /tmp/report
+          cp /aosp/build.log /aosp/patch.log /aosp/projects.txt /tmp/report/ 2>/dev/null
+          exit 0
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()

@@ -39,7 +39,13 @@ Update this file in the same commit as the work it describes.
 
 - [x] Spike workflow `rom-spike.yml`: free-runner disk, AOSP 13 + redroid
       source size, build progress within one job.
-- [ ] Run 1 results.
+- [x] Run 1 (50018347785): runner root disk 145 GB (89 GB free; 127 GB
+      after removing preinstalled tools; no separate `/mnt`), 4 vCPU,
+      15 GB RAM. Pooled ext4 volume 120 GB (104 GB after a 16 GB swapfile).
+      **Sync ran out of space** (git objects + checkout at the same time,
+      failing on chromium-webview's LFS prebuilts); no build.
+- [ ] Run 2: btrfs with zstd:1 compression, batched sync that drops each
+      batch's git objects (patched projects keep theirs), swap on its own LV.
 - [ ] Design the multi-job pipeline from the numbers.
 - [x] Audit `device_redroid-prebuilts` ([AUDIT §2](AUDIT.md)): Mesa, libdrm,
       libva, VNC, encoders, built by redroid; spike-only, replaced by
