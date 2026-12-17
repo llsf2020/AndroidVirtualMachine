@@ -16,7 +16,9 @@ Update this file in the same commit as the work it describes.
     without being asked → disabled (D-006)
 - [x] GitHub Actions: debug APK, unit tests + ktlint, native test suites.
 - [x] Design, decisions and progress docs.
-- [ ] First green CI run.
+- [ ] First green CI run. First run: debug APK and 5 of 6 native suites
+      passed (APK ~4 min). Fixed: tawcroot host tests need gcc 14 (`-std=c23`);
+      two upstream ktlint violations.
 
 ## Phase 1 · Boot on test devices, rebrand
 

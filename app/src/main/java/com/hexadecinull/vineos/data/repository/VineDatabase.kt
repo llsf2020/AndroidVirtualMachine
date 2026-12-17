@@ -88,7 +88,9 @@ abstract class VineDatabase : RoomDatabase() {
                         "androidVersionDisplay TEXT NOT NULL, isRooted INTEGER NOT NULL, iconEmoji TEXT NOT NULL, " +
                         "refreshHz INTEGER NOT NULL DEFAULT 60, resolution TEXT, PRIMARY KEY(id))",
                 )
-                val columns = "id, name, romId, romVersion, storagePath, status, createdAt, lastUsedAt, ramMb, cpuCores, storageMb, androidVersionDisplay, isRooted, iconEmoji, refreshHz, resolution"
+                val columns =
+                    "id, name, romId, romVersion, storagePath, status, createdAt, lastUsedAt, ramMb, cpuCores, storageMb, " +
+                        "androidVersionDisplay, isRooted, iconEmoji, refreshHz, resolution"
                 db.execSQL("INSERT INTO vm_instances_new ($columns) SELECT $columns FROM vm_instances")
                 db.execSQL("DROP TABLE vm_instances")
                 db.execSQL("ALTER TABLE vm_instances_new RENAME TO vm_instances")

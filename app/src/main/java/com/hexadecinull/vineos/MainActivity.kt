@@ -71,8 +71,7 @@ class MainActivity : ComponentActivity() {
 
     private var pendingRoute by mutableStateOf<String?>(null)
 
-    override fun dispatchKeyEvent(event: KeyEvent): Boolean =
-        GuestKeys.handler?.invoke(event) == true || super.dispatchKeyEvent(event)
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean = GuestKeys.handler?.invoke(event) == true || super.dispatchKeyEvent(event)
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
