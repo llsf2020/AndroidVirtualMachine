@@ -32,7 +32,8 @@ Update this file in the same commit as the work it describes.
 - [ ] New app icon.
 - [ ] Boot Waydroid LineageOS 20 (`waydroid_arm64_only`) on at least one
       test device; record device, host Android version, result.
-- [ ] CI check that fails on analytics/telemetry dependencies.
+- [x] CI check that fails on analytics/telemetry/ads/push dependencies
+      (`scripts/ci/check-no-telemetry.sh`).
 
 ## ROM build feasibility (D-010)
 
@@ -40,7 +41,9 @@ Update this file in the same commit as the work it describes.
       source size, build progress within one job.
 - [ ] Run 1 results.
 - [ ] Design the multi-job pipeline from the numbers.
-- [ ] Audit `device_redroid-prebuilts`.
+- [x] Audit `device_redroid-prebuilts` ([AUDIT §2](AUDIT.md)): Mesa, libdrm,
+      libva, VNC, encoders, built by redroid; spike-only, replaced by
+      source-built AVM components before shipping.
 
 ## Phase 2 and later
 

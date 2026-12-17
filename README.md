@@ -12,7 +12,7 @@ AndroidVirtualMachine (AVM) aims at a VMOS-like experience that you can audit:
 - **Nothing hidden**: no telemetry, no analytics, no closed binaries; every
   artefact is built in public CI from pinned sources.
 
-Status: early. See [design](docs/avm/DESIGN.md), [progress](docs/avm/PROGRESS.md)
+Status: early. See [design](docs/avm/DESIGN.md), [progress](docs/avm/PROGRESS.md), [audit](docs/avm/AUDIT.md)
 and [decisions](docs/avm/DECISIONS.md).
 
 AVM is a fork of **[Wayondroid](https://github.com/yoro1836/wayondroid)** by
