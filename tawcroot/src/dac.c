@@ -27,16 +27,25 @@ int tawcroot_dac_on(void)
 	       (TAWC_NS_DAC | TAWC_NS_OWNERS);
 }
 
+/* ---- rules ---------------------------------------------------------------- */
+
 struct who {
 	uint32_t uid, gid;
-	const tawc_identity *id;
+	tawc_identity id;
 };
+
+static void who_init(struct who *w, int real_ids)
+{
+	tawcroot_identity_get(&w->id);
+	w->uid = real_ids ? w->id.ruid : w->id.fsuid;
+	w->gid = real_ids ? w->id.rgid : w->id.fsgid;
+}
 
 static int in_group(const struct who *w, uint32_t gid)
 {
 	if (w->gid == gid) return 1;
-	for (uint32_t i = 0; i < w->id->ngroups && i < TAWC_IDENTITY_NGROUPS; i++)
-		if (w->id->groups[i] == gid) return 1;
+	for (uint32_t i = 0; i < w->id.ngroups && i < TAWC_IDENTITY_NGROUPS; i++)
+		if (w->id.groups[i] == gid) return 1;
 	return 0;
 }
 
@@ -67,64 +76,150 @@ static int vstat(int dirfd, const char *path, int follow, struct stat *st)
 	return 0;
 }
 
+/* ---- path walk ------------------------------------------------------------ */
+
+#define WALK_DECIDED_ALLOW 1  /* nothing for us to decide: let the kernel answer */
+
+struct walk {
+	int dirfd;
+	char *buf;          /* the path, trailing slashes stripped */
+	size_t n;
+	size_t last_slash;  /* (size_t)-1: leaf sits directly in dirfd */
+	int is_dirfd;       /* the path names dirfd itself */
+};
+
+/* Copy the path and check search permission on every directory below
+ * dirfd (non-leaf symlinks were folded by the translator, so these are
+ * real directories). 0 = continue, WALK_DECIDED_ALLOW, or TAWC_EACCES. */
+static long walk_begin(struct walk *wk, const struct who *w, int dirfd,
+		       const char *path, char *buf)
+{
+	size_t n = 0;
+	while (path[n] && n + 1 < TAWCROOT_PATH_SCRATCH_SIZE) { buf[n] = path[n]; n++; }
+	if (path[n]) return WALK_DECIDED_ALLOW;  /* too long for us; the kernel decides */
+	buf[n] = '\0';
+	while (n > 1 && buf[n - 1] == '/') buf[--n] = '\0';
+
+	wk->dirfd = dirfd;
+	wk->buf = buf;
+	wk->n = n;
+	wk->last_slash = (size_t)-1;
+	wk->is_dirfd = !n || (n == 1 && buf[0] == '.');
+	if (wk->is_dirfd) return 0;
+
+	struct stat st;
+	for (size_t i = 0; i < n; i++) {
+		if (buf[i] != '/') continue;
+		if (i == 0) { wk->last_slash = 0; continue; }  /* absolute: from the host root */
+		buf[i] = '\0';
+		int err = vstat(dirfd, buf, 1, &st);
+		buf[i] = '/';
+		if (err || !S_ISDIR(st.st_mode)) return WALK_DECIDED_ALLOW;  /* ENOENT/ENOTDIR are the kernel's */
+		if (!permitted(w, &st, TAWC_DAC_MAY_EXEC)) return TAWC_EACCES;
+		wk->last_slash = i;
+	}
+	return 0;
+}
+
+static int leaf_stat(const struct walk *wk, int follow, struct stat *st)
+{
+	return vstat(wk->dirfd, wk->is_dirfd ? "." : wk->buf, follow, st);
+}
+
+static int parent_stat(struct walk *wk, struct stat *st)
+{
+	if (wk->last_slash == (size_t)-1) return vstat(wk->dirfd, ".", 1, st);
+	if (wk->last_slash == 0) return vstat(wk->dirfd, "/", 1, st);
+	wk->buf[wk->last_slash] = '\0';
+	int err = vstat(wk->dirfd, wk->buf, 1, st);
+	wk->buf[wk->last_slash] = '/';
+	return err;
+}
+
+/* ---- checks --------------------------------------------------------------- */
+
 long tawcroot_dac_check(int dirfd, const char *path, int want, int flags)
 {
 	if (!tawcroot_dac_on() || !path) return 0;
-
-	tawc_identity id;
-	tawcroot_identity_get(&id);
-	struct who w = { id.fsuid, id.fsgid, &id };
-	if (flags & TAWC_DAC_REAL_IDS) { w.uid = id.ruid; w.gid = id.rgid; }
+	struct who w;
+	who_init(&w, (flags & TAWC_DAC_REAL_IDS) != 0);
 	/* Root needs no search or read/write permission anywhere. */
 	if (w.uid == 0 && !(want & TAWC_DAC_MAY_EXEC)) return 0;
 
 	TAWCROOT_PATH_SCRATCH_AUTO(scratch);
-	char *buf = scratch->buf[0];
-	size_t n = 0;
-	while (path[n] && n + 1 < TAWCROOT_PATH_SCRATCH_SIZE) { buf[n] = path[n]; n++; }
-	if (path[n]) return 0;  /* too long for us; the kernel decides */
-	buf[n] = '\0';
-	/* A trailing slash names the same object. */
-	while (n > 1 && buf[n - 1] == '/') buf[--n] = '\0';
+	struct walk wk;
+	long r = walk_begin(&wk, &w, dirfd, path, scratch->buf[0]);
+	if (r) return r == WALK_DECIDED_ALLOW ? 0 : r;
 
 	struct stat st;
-	if (!n || (n == 1 && buf[0] == '.')) {
-		/* The dirfd itself (translated "/" or a bind root). */
-		if (vstat(dirfd, ".", 1, &st)) return 0;
-		return permitted(&w, &st, want) ? 0 : TAWC_EACCES;
-	}
-
-	/* Search permission on every directory below dirfd. Non-leaf
-	 * symlinks were folded by the translator, so these are real dirs. */
-	size_t last_slash = (size_t)-1;
-	for (size_t i = 0; i < n; i++) {
-		if (buf[i] != '/') continue;
-		if (i == 0) { last_slash = 0; continue; }  /* absolute: from the host root */
-		buf[i] = '\0';
-		int err = vstat(dirfd, buf, 1, &st);
-		buf[i] = '/';
-		if (err || !S_ISDIR(st.st_mode)) return 0;  /* ENOENT/ENOTDIR are the kernel's */
-		if (w.uid != 0 && !permitted(&w, &st, TAWC_DAC_MAY_EXEC)) return TAWC_EACCES;
-		last_slash = i;
-	}
-
-	if (vstat(dirfd, buf, (flags & TAWC_DAC_FOLLOW) != 0, &st)) {
-		if (!(flags & TAWC_DAC_CREATE)) return 0;
+	if (leaf_stat(&wk, (flags & TAWC_DAC_FOLLOW) != 0, &st)) {
+		if (!(flags & TAWC_DAC_CREATE) || wk.is_dirfd) return 0;
 		/* Creating: write + search on the parent. */
-		int err;
-		if (last_slash == (size_t)-1) {
-			err = vstat(dirfd, ".", 1, &st);
-		} else if (last_slash == 0) {
-			err = vstat(dirfd, "/", 1, &st);
-		} else {
-			buf[last_slash] = '\0';
-			err = vstat(dirfd, buf, 1, &st);
-			buf[last_slash] = '/';
-		}
-		if (err) return 0;
+		if (parent_stat(&wk, &st)) return 0;
 		return permitted(&w, &st, TAWC_DAC_MAY_WRITE | TAWC_DAC_MAY_EXEC) ? 0 : TAWC_EACCES;
 	}
 	/* Symlink permission bits mean nothing (O_PATH|O_NOFOLLOW, lstat-like). */
 	if (S_ISLNK(st.st_mode)) return 0;
 	return permitted(&w, &st, want) ? 0 : TAWC_EACCES;
+}
+
+long tawcroot_dac_check_create(int dirfd, const char *path)
+{
+	if (!tawcroot_dac_on() || !path) return 0;
+	struct who w;
+	who_init(&w, 0);
+	if (w.uid == 0) return 0;
+
+	TAWCROOT_PATH_SCRATCH_AUTO(scratch);
+	struct walk wk;
+	long r = walk_begin(&wk, &w, dirfd, path, scratch->buf[0]);
+	if (r) return r == WALK_DECIDED_ALLOW ? 0 : r;
+	if (wk.is_dirfd) return 0;
+
+	struct stat st;
+	/* An existing name: the kernel's EEXIST comes before permission. */
+	if (!leaf_stat(&wk, 0, &st)) return 0;
+	if (parent_stat(&wk, &st)) return 0;
+	return permitted(&w, &st, TAWC_DAC_MAY_WRITE | TAWC_DAC_MAY_EXEC) ? 0 : TAWC_EACCES;
+}
+
+long tawcroot_dac_check_delete(int dirfd, const char *path)
+{
+	if (!tawcroot_dac_on() || !path) return 0;
+	struct who w;
+	who_init(&w, 0);
+	if (w.uid == 0) return 0;
+
+	TAWCROOT_PATH_SCRATCH_AUTO(scratch);
+	struct walk wk;
+	long r = walk_begin(&wk, &w, dirfd, path, scratch->buf[0]);
+	if (r) return r == WALK_DECIDED_ALLOW ? 0 : r;
+	if (wk.is_dirfd) return 0;
+
+	struct stat dir, leaf;
+	if (parent_stat(&wk, &dir)) return 0;
+	if (!permitted(&w, &dir, TAWC_DAC_MAY_WRITE | TAWC_DAC_MAY_EXEC)) return TAWC_EACCES;
+	/* Sticky directory (/tmp, /data/local/tmp): only the file's or the
+	 * directory's owner may remove an entry. The kernel answers EPERM. */
+	if ((dir.st_mode & S_ISVTX) && dir.st_uid != w.uid &&
+	    !leaf_stat(&wk, 0, &leaf) && leaf.st_uid != w.uid)
+		return TAWC_EPERM;
+	return 0;
+}
+
+long tawcroot_dac_check_owner(int dirfd, const char *path, int follow)
+{
+	if (!tawcroot_dac_on() || !path) return 0;
+	struct who w;
+	who_init(&w, 0);
+	if (w.uid == 0) return 0;
+
+	TAWCROOT_PATH_SCRATCH_AUTO(scratch);
+	struct walk wk;
+	long r = walk_begin(&wk, &w, dirfd, path, scratch->buf[0]);
+	if (r) return r == WALK_DECIDED_ALLOW ? 0 : r;
+
+	struct stat st;
+	if (leaf_stat(&wk, follow, &st)) return 0;
+	return st.st_uid == w.uid ? 0 : TAWC_EPERM;
 }

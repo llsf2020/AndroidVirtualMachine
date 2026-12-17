@@ -3,8 +3,10 @@
  *   static_dac_check DIR   as root, lay out files owned by two app uids
  *       and root, then check from children running as each uid that
  *       open/openat and access follow the owner/group/other bits, search
- *       permission on directories and O_CREAT's parent rule, and that
- *       root bypasses read/write/search.
+ *       permission on directories and O_CREAT's parent rule; that
+ *       mkdir/mknod/symlink/unlink/rmdir/rename need w+x on the parent
+ *       (and the sticky-bit owner rule), truncate needs w, chmod needs
+ *       ownership; and that root bypasses all of it.
  *
  * Exit 42 on success, otherwise the failing step.
  */
@@ -78,6 +80,15 @@ static void access_is(const char *name, int mode, int want_errno, int step)
 	}
 }
 
+/* rc must be -1 with `want` errno */
+static void fails(int rc, int want, const char *what, int step)
+{
+	if (rc != -1 || errno != want) {
+		fprintf(stderr, "static_dac_check: %s got rc=%d errno=%d, want errno %d\n", what, rc, errno, want);
+		FAIL(step);
+	}
+}
+
 static void become(uid_t uid, gid_t gid, const gid_t *groups, size_t ngroups, int step)
 {
 	if (setgroups(ngroups, groups) || setresgid(gid, gid, gid) || setresuid(uid, uid, uid)) FAIL(step);
@@ -108,6 +119,24 @@ static int as_app_b(void)
 	no_open("b", O_RDONLY | O_DIRECTORY, 35);
 	/* O_PATH needs only search. */
 	can_open("pub/ro", O_PATH, 36);
+
+	/* Changing root's directory: no. */
+	errno = 0; fails(mkdir(at(1, "pub/x"), 0755), EACCES, "mkdir pub/x", 50);
+	errno = 0; fails(mknod(at(1, "pub/fifo"), S_IFIFO | 0644, 0), EACCES, "mknod pub/fifo", 51);
+	errno = 0; fails(symlink("ro", at(1, "pub/l")), EACCES, "symlink pub/l", 52);
+	errno = 0; fails(unlink(at(1, "pub/ro")), EACCES, "unlink pub/ro", 53);
+	errno = 0; fails(rename(at(1, "pub/ro"), at(2, "pub/ro2")), EACCES, "rename pub/ro", 54);
+	errno = 0; fails(truncate(at(1, "pub/ro"), 0), EACCES, "truncate pub/ro", 55);
+	errno = 0; fails(chmod(at(1, "pub/ro"), 0666), EPERM, "chmod pub/ro", 56);
+	/* An existing name: EEXIST before permission, as the kernel does. */
+	errno = 0; fails(mkdir(at(1, "pub"), 0755), EEXIST, "mkdir pub", 57);
+	/* Sticky dir: not app A's file, yes our own. */
+	errno = 0; fails(unlink(at(1, "t/fa")), EPERM, "unlink t/fa", 58);
+	if (mkdir(at(1, "t/mine"), 0755) || rmdir(at(1, "t/mine"))) FAIL(59);
+	/* Plain world-writable dir: anyone may remove entries. */
+	if (unlink(at(1, "s/fa"))) FAIL(60);
+	/* Into our own dir (rename target created) from a writable one. */
+	if (rename(at(1, "s/fb"), at(2, "b2/fb"))) FAIL(61);
 	return 0;
 }
 
@@ -120,6 +149,10 @@ static int as_app_a(void)
 	can_open("a/new", O_CREAT | O_WRONLY, 43);
 	/* Not in GROUP_G: 0750 dir is closed. */
 	no_open("g/f", O_RDONLY, 44);
+	/* Our own tree: everything goes. */
+	if (chmod(at(1, "a/secret"), 0640) || mkdir(at(1, "a/sub"), 0700)) FAIL(45);
+	if (rename(at(1, "a/secret"), at(2, "a/secret2")) || rename(at(1, "a/secret2"), at(2, "a/secret"))) FAIL(46);
+	if (truncate(at(1, "a/secret"), 0) || rmdir(at(1, "a/sub"))) FAIL(47);
 	return 0;
 }
 
@@ -152,6 +185,12 @@ int main(int argc, char **argv)
 	/* App A's 0711 dir: others (app B) may search it, not list it. */
 	make_dir("b", 0711, APP_A, APP_A, 9);
 	make_file("b/visible", 0644, APP_A, APP_A, 10);
+	make_dir("t", 01777, 0, 0, 70);
+	make_file("t/fa", 0644, APP_A, APP_A, 71);
+	make_dir("s", 0777, 0, 0, 72);
+	make_file("s/fa", 0644, APP_A, APP_A, 73);
+	make_file("s/fb", 0644, APP_B, APP_B, 74);
+	make_dir("b2", 0700, APP_B, APP_B, 75);
 
 	run_child(as_app_b, 11);
 	run_child(as_app_a, 12);
@@ -160,5 +199,6 @@ int main(int argc, char **argv)
 	can_open("a/secret", O_RDWR, 13);
 	can_open("g/f", O_RDONLY, 14);
 	access_is("a/secret", W_OK, 0, 15);
+	if (chmod(at(1, "pub/ro"), 0600) || unlink(at(1, "t/fa")) || mkdir(at(1, "pub/rootdir"), 0755)) FAIL(76);
 	return 42;
 }

@@ -15,8 +15,12 @@
  *
  * Covered: openat/open (leaf r/w, O_CREAT on the parent, search on every
  * directory component below the translated dirfd), faccessat/access
- * (real ids, as the kernel does). Root (fsuid 0) bypasses read/write and
+ * (real ids, as the kernel does), mkdir/mknod/symlink (parent w+x),
+ * unlink/rmdir (parent w+x, sticky bit), rename (both ends), truncate
+ * (leaf w), chmod (owner only). Root (fsuid 0) bypasses read/write and
  * search; execute needs any x bit on a non-directory.
+ * Not yet: execve, link(2) source, utimensat, rename of a directory
+ * across parents (needs w on the directory itself).
  */
 
 #pragma once
@@ -39,3 +43,15 @@ int  tawcroot_dac_on(void);
  * path translation produced. 0 = allowed (or nothing to decide: lookup
  * errors are left for the real syscall to report), TAWC_EACCES = denied. */
 long tawcroot_dac_check(int dirfd, const char *path, int want, int flags);
+
+/* Creating `path` (mkdir, mknod, symlink, link, rename target): search on
+ * the way, write + search on the parent. 0 or TAWC_EACCES. */
+long tawcroot_dac_check_create(int dirfd, const char *path);
+
+/* Removing `path` (unlink, rmdir, rename source or replaced target):
+ * write + search on the parent; in a sticky parent only the entry's or
+ * the directory's owner. 0, TAWC_EACCES or TAWC_EPERM (sticky). */
+long tawcroot_dac_check_delete(int dirfd, const char *path);
+
+/* Owner-only metadata changes (chmod): 0 or TAWC_EPERM. */
+long tawcroot_dac_check_owner(int dirfd, const char *path, int follow);

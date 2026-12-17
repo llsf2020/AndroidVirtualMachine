@@ -60,9 +60,12 @@ Update this file in the same commit as the work it describes.
   - [x] step 1: open/openat (leaf r/w, O_CREAT parent w+x, search on every
         directory component) and faccessat/access (real ids);
         `tests/integration/test_dac.c`
-  - [ ] step 2: execve (x), mkdir/mknod/symlink/link/unlink/rmdir/rename
-        (parent w+x, sticky bit), truncate, chmod/utimens (owner only),
-        opendir via getdents
+  - [x] step 2: mkdir/mknod/symlink (parent w+x; EEXIST first),
+        unlink/rmdir (parent w+x, sticky bit → EPERM), rename (both ends),
+        truncate (w), chmod (owner only). opendir is covered by step 1
+        (open O_DIRECTORY needs r).
+  - [ ] step 2b: execve (x), link(2), utimensat, rename of a directory
+        across parents
   - [ ] step 3: turn on in the app's rootless engine after a device boot
 - [ ] Slot APK design: process model, IPC, instance ↔ slot assignment.
 - [ ] Slot APK implementation.

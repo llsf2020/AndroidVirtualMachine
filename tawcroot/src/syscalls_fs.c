@@ -1349,6 +1349,8 @@ static long handle_mkdirat(const tawcroot_syscall_args *args, ucontext_t *uc)
 			      TAWCROOT_PATH_INTENT_WRITE, &t);
 	if (e) return e;
 	const char *p = t.is_root ? "." : t.path;
+	e = tawcroot_dac_check_create(t.fd, p);
+	if (e) return e;
 	long rv = TAWC_RAW(TAWC_SYS_mkdirat, t.fd, (long)p, args->c, 0, 0, 0);
 	if (!rv && tawcroot_owners_on()) tawcroot_owners_created_at(t.fd, p);
 	if (!rv && cgroup_on() &&
@@ -1389,6 +1391,8 @@ static long handle_mknodat(const tawcroot_syscall_args *args, ucontext_t *uc)
 			      TAWCROOT_PATH_INTENT_WRITE, &t);
 	if (e) return e;
 	const char *p = t.is_root ? "." : t.path;
+	e = tawcroot_dac_check_create(t.fd, p);
+	if (e) return e;
 	long rv = TAWC_RAW(TAWC_SYS_mknodat, t.fd, (long)p,
 			   args->c, args->d, 0, 0);
 	if (!rv && tawcroot_owners_on()) tawcroot_owners_created_at(t.fd, p);
@@ -1477,6 +1481,8 @@ static long handle_fchmodat(const tawcroot_syscall_args *args, ucontext_t *uc)
 			      TAWCROOT_PATH_INTENT_WRITE, &t);
 	if (e) return e;
 	const char *p = t.is_root ? "." : t.path;
+	e = tawcroot_dac_check_owner(t.fd, p, 1);
+	if (e) return e;
 	long rv = TAWC_RAW(TAWC_SYS_fchmodat, t.fd, (long)p, args->c, 0, 0, 0);
 	if ((rv == TAWC_EPERM || rv == TAWC_EACCES) &&
 	    tawcroot_identity_euid() == 0)
@@ -1520,6 +1526,8 @@ static long handle_unlinkat(const tawcroot_syscall_args *args, ucontext_t *uc)
 	 * EISDIR (not the EINVAL an empty t.path would otherwise yield). */
 	if (t.is_root)
 		return (flag & AT_REMOVEDIR) ? TAWC_EBUSY : TAWC_EISDIR;
+	e = tawcroot_dac_check_delete(t.fd, t.path);
+	if (e) return e;
 
 	/* Hardlink emulation: unlinking an emulated name is a counted DEL
 	 * (park → decrement → delete object at zero). Probe only when a
@@ -1775,6 +1783,8 @@ static long handle_symlinkat(const tawcroot_syscall_args *args,
 			      TAWCROOT_PATH_INTENT_WRITE, &t);
 	if (e) return e;
 	if (t.is_root) return TAWC_EINVAL; /* can't create / */
+	e = tawcroot_dac_check_create(t.fd, t.path);
+	if (e) return e;
 	long rv = TAWC_RAW(TAWC_SYS_symlinkat, (long)tgt, t.fd,
 			   (long)t.path, 0, 0, 0);
 	if (!rv && tawcroot_owners_on()) tawcroot_owners_created_at(t.fd, t.path);
@@ -2656,6 +2666,18 @@ static long do_renameat(int olddirfd, const char *oldpath,
 			       TAWCROOT_PATH_INTENT_WRITE, &tnew);
 	if (e2) return e2;
 	if (told.is_root || tnew.is_root) return TAWC_EINVAL;
+	if (tawcroot_dac_on()) {
+		long de = tawcroot_dac_check_delete(told.fd, told.path);
+		if (!de) {
+			/* The target is removed if it exists, created otherwise. */
+			struct stat probe;
+			de = TAWC_RAW(TAWC_SYS_fstatat, tnew.fd, (long)tnew.path, (long)&probe,
+				      AT_SYMLINK_NOFOLLOW, 0, 0) == 0
+				? tawcroot_dac_check_delete(tnew.fd, tnew.path)
+				: tawcroot_dac_check_create(tnew.fd, tnew.path);
+		}
+		if (de) return de;
+	}
 
 	/* Hardlink emulation. Only the plain-replace shape needs work:
 	 *  - both names resolve to the same token → POSIX same-inode
@@ -2751,6 +2773,8 @@ static long handle_truncate(const tawcroot_syscall_args *args,
 	 * bind src, both opened O_DIRECTORY at init), so empty t.path means
 	 * the kernel would EISDIR truncate(2) on the dir. */
 	if (t.is_root) return TAWC_EISDIR;
+	e = tawcroot_dac_check(t.fd, t.path, TAWC_DAC_MAY_WRITE, TAWC_DAC_FOLLOW);
+	if (e) return e;
 
 	long fd = tawc_openat(t.fd, t.path,
 			      O_WRONLY | O_CLOEXEC, 0);
