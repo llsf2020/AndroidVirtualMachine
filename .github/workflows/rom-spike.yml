@@ -121,8 +121,10 @@ jobs:
           # "path : name" per project. A full sync keeps every object store AND
           # every checkout at once (run 1 hit ENOSPC); in batches, the objects of
           # all but the patched projects go as soon as their checkout exists.
-          repo list > /aosp/projects.txt
+          # -a: before the first sync nothing is checked out, and plain `repo list` shows nothing.
+          repo list -a > /aosp/projects.txt
           echo "projects: $(wc -l < /aosp/projects.txt)"
+          [ -s /aosp/projects.txt ] || { echo "::error::repo list returned no projects"; exit 1; }
           awk -F' : ' '{print $1}' /aosp/projects.txt | split -l 100 - /aosp/batch.
           for b in /aosp/batch.*; do
             repo sync -q -c -j8 --no-tags --no-clone-bundle --optimized-fetch --force-sync --fail-fast $(cat "$b")

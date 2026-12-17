@@ -44,8 +44,10 @@ Update this file in the same commit as the work it describes.
       15 GB RAM. Pooled ext4 volume 120 GB (104 GB after a 16 GB swapfile).
       **Sync ran out of space** (git objects + checkout at the same time,
       failing on chromium-webview's LFS prebuilts); no build.
-- [ ] Run 2: btrfs with zstd:1 compression, batched sync that drops each
-      batch's git objects (patched projects keep theirs), swap on its own LV.
+- [x] Run 2 (50024676266): btrfs volume 109 GB (12 GB swap LV apart).
+      Failed before syncing anything: `repo list` shows only checked-out
+      projects, so the batch list was empty. Fixed with `repo list -a`.
+- [ ] Run 3: same plan, working batch list.
 - [ ] Design the multi-job pipeline from the numbers.
 - [x] Audit `device_redroid-prebuilts` ([AUDIT §2](AUDIT.md)): Mesa, libdrm,
       libva, VNC, encoders, built by redroid; spike-only, replaced by
