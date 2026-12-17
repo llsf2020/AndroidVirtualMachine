@@ -149,8 +149,9 @@ int main(int argc, char **argv)
 	make_file("pub/wr", 0666, 0, 0, 6);
 	make_dir("g", 0750, 0, GROUP_G, 7);
 	make_file("g/f", 0640, 0, GROUP_G, 8);
-	make_dir("b", 0711, APP_B, APP_B, 9);
-	make_file("b/visible", 0644, APP_B, APP_B, 10);
+	/* App A's 0711 dir: others (app B) may search it, not list it. */
+	make_dir("b", 0711, APP_A, APP_A, 9);
+	make_file("b/visible", 0644, APP_A, APP_A, 10);
 
 	run_child(as_app_b, 11);
 	run_child(as_app_a, 12);
