@@ -16,7 +16,7 @@ and [`docs/tawcroot/`](../tawcroot/README.md).
 |---|------|---------------------------|
 | G1 | **Behaves like a real phone** | The guest has the hardware a phone has (sensors, camera, location, telephony, Wi-Fi, battery), a coherent device identity, and an environment whose `/proc`, properties and HAL behaviour match a real device closely enough that ordinary apps run without crashing or refusing to start. |
 | G2 | **Stock Android (AOSP) inside** | The guest is AOSP built from source, not a vendor ROM and not a prebuilt image. Guest versions: Android 13 first, then 14 and 15. |
-| G3 | **Isolation** | The guest cannot reach the host's data; instances are isolated from each other; apps inside one guest are isolated from each other. |
+| G3 | **Isolation** | The guest cannot reach the host's data (hard boundary). Instances and the apps inside one guest are isolated as far as a rootless design allows; see §5 for which boundaries are hard and which are best-effort. |
 | G4 | **Nothing hidden** | No telemetry, no analytics, no remote config, no closed binaries, in the app or in the ROM. Every artefact is built in public CI from pinned sources. |
 
 ### Non-goals
@@ -107,12 +107,31 @@ directory. Each source can be *passthrough* (real host data) or *synthetic*
 
 ## 5. Security model (G3)
 
-| Boundary | Today (upstream) | Target |
+**Ground truth.** tawcroot is not a sandbox (upstream:
+[overview § "What it explicitly is not"](../tawcroot/overview.md)). Its
+SIGSYS handler runs in the same address space as guest code, the seccomp
+filter lets tawcroot's own syscall stub through by instruction pointer
+(findable via `/proc/self/maps`), and the owner table is mapped writable
+into every guest process. Anything enforced in tawcroot can therefore be
+bypassed by guest **native code**. The only hard boundaries are the ones the
+host kernel and SELinux draw around a host uid.
+
+| Boundary | Strength | Mechanism | Plan |
+|---|---|---|---|
+| Guest → host system and other host apps | **Hard** | Host kernel + `untrusted_app` SELinux around AVM's uid | Keep. Hardware bridge exposes only what the user enabled for that instance. |
+| Guest → AVM's own host-side data | Soft | Same uid | Keep host-side secrets out of guest-reachable paths. |
+| Instance ↔ instance | Soft today | Separate directories, same uid | Hard option: run instances in separate host uids (§5.1). |
+| App ↔ app inside one guest | **None today**: every guest file belongs to one kernel uid ([upstream risk list](../rootless.md)) | — | Soft: DAC emulation from the owner store, enough for well-behaved apps and real-phone behaviour, not for native-code attackers. Hard: impossible without root or a VM (§5.1). |
+| Guest root | Emulated | `su` in the guest | Off by default; per-instance toggle. |
+
+### 5.1 Options for hard isolation
+
+| Option | Isolates | Cost |
 |---|---|---|
-| Guest → host | The guest runs as the app's uid inside the app's private dir; the host's other apps are protected by the real kernel. | Keep. Hardware bridge exposes only what the user enabled for that instance. |
-| Instance ↔ instance | Separate directories, same uid. | Separate directories, separate processes; optional per-instance encryption of `data/`. |
-| App ↔ app inside one guest | **Not enforced**: the kernel sees one uid for every guest file, so a guest app can read another guest app's private files ([upstream risk list](../rootless.md)). | Enforce DAC from tawcroot's owner store on `open`/`openat`/`exec` paths for the guest's app uids. Highest-priority security work. |
-| Guest root | `su` inside the guest is emulated root. | Off by default; per-instance toggle. |
+| Slot APKs: extra small APKs ("AVM slot 1…N"), each its own uid; an instance runs inside a slot's process | Instance ↔ instance | User installs one APK per concurrent instance; IPC between main app and slots |
+| Android `isolatedProcess` | — | Not viable: the `isolated_app` domain cannot open files or sockets a guest needs |
+| Unprivileged user namespaces | — | Not available: blocked for `untrusted_app` |
+| AVF / pKVM backend (real VM) | Everything, including app ↔ app | Only on devices that expose AVF to apps; separate engine |
 
 ## 6. Nothing hidden (G4)
 
@@ -161,7 +180,7 @@ From upstream's own risk list, verified against the source:
 |---|---|
 | 0 | Fork, audit, CI, docs. |
 | 1 | Green CI; boot Waydroid's LineageOS 20 image with the rootless engine on test devices; rebrand the app (package name, UI). |
-| 2 | Guest app isolation in tawcroot (§5); device profiles (§4). |
+| 2 | Soft app isolation (DAC emulation) and the chosen hard-isolation option (§5.1); device profiles (§4). |
 | 3 | AVM device tree on AOSP 13 with sensors, GNSS, battery, vibrator; own ROM build pipeline. |
 | 4 | Camera, radio, Wi-Fi HALs; AOSP 14 and 15 guests. |
 | 5 | Performance (direct libbinder→binderd), 16 KB pages, reproducible builds. |
