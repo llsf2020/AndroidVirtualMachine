@@ -128,7 +128,7 @@ host kernel and SELinux draw around a host uid.
 
 | Option | Isolates | Cost |
 |---|---|---|
-| Slot APKs: extra small APKs ("AVM slot 1…N"), each its own uid; an instance runs inside a slot's process | Instance ↔ instance | User installs one APK per concurrent instance; IPC between main app and slots |
+| Slot APKs: extra small APKs ("AVM slot 1…N"), each its own uid; an instance runs inside a slot's process ([SLOTS.md](SLOTS.md)) | Instance ↔ instance | User installs one APK per concurrent instance; IPC between main app and slots |
 | Android `isolatedProcess` | — | Not viable: the `isolated_app` domain cannot open files or sockets a guest needs |
 | Unprivileged user namespaces | — | Not available: blocked for `untrusted_app` |
 | AVF / pKVM backend (real VM) | Everything, including app ↔ app | Only on devices that expose AVF to apps; separate engine |

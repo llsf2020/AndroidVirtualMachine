@@ -67,7 +67,8 @@ Update this file in the same commit as the work it describes.
   - [ ] step 2b: execve (x), link(2), utimensat, rename of a directory
         across parents
   - [ ] step 3: turn on in the app's rootless engine after a device boot
-- [ ] Slot APK design: process model, IPC, instance ↔ slot assignment.
+- [x] Slot APK design: process model, IPC, instance ↔ slot assignment
+      ([SLOTS.md](SLOTS.md)).
 - [ ] Slot APK implementation.
 - [ ] Device profiles (DESIGN §4).
 

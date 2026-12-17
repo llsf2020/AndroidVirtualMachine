@@ -1,0 +1,102 @@
+# Slot APKs: hard isolation between instances (D-011)
+
+Status: design. Nothing here is implemented yet.
+
+## 1. Problem
+
+Today every instance runs under AVM's single uid: the app starts
+`libvine_helper.so --rootless` with `ProcessBuilder`, the helper and every
+guest process it boots share that uid, and all instances live under the
+app's `filesDir/instances/`. tawcroot is not a sandbox (DESIGN §5), so a
+guest app with native code in instance A can read instance B's files.
+
+The host kernel only separates **uids**. A rootless app cannot create uids,
+but every installed APK gets its own. A *slot APK* is a small companion
+package whose only job is to run one instance's engine under its own uid.
+
+## 2. Process model
+
+```
+ AVM app (uid A)                                 Slot APK n (uid Sn)
+ ┌───────────────────────────────┐               ┌─────────────────────────────────┐
+ │ UI, instance list, ROM store   │  bindService  │ SlotService (foreground)        │
+ │ Hardware bridge (camera, GPS,  │──────────────▶│  ├─ AIDL ISlot (signature-      │
+ │   sensors: permissions live    │    AIDL       │  │   protected, caller = uid A)  │
+ │   here, never in a slot)       │◀──────────────│  └─ ProcessBuilder:             │
+ │ DisplayBridge (draws frames)   │  fds: display,│      libvine_helper.so --rootless│
+ │                                │  events       │        ├─ binderd, vine_wl, …   │
+ │                                │               │        └─ tawcroot → guest      │
+ └───────────────────────────────┘               │ filesDir/instances/<id>/         │
+                                                  │   rootfs, data, run (uid Sn only)│
+                                                  └─────────────────────────────────┘
+```
+
+- One slot hosts **one instance** at a time; its data stays in the slot's
+  private dir for the instance's lifetime. Assignment instance ↔ slot is
+  fixed at creation and stored in AVM's Room database.
+- Instances without a slot keep running in-process (today's model, soft
+  isolation only). The UI marks which instances are isolated.
+
+## 3. Slot APK contents
+
+- One Gradle module `slot/`, product flavors `slot1` … `slotN` that differ
+  only in `applicationId` (`org.androidvirtualmachine.slot1`, …) and label.
+- Same signing key as AVM (required for the signature permission below).
+- Declares **no dangerous permissions**. It needs only `INTERNET` (guest
+  networking runs in its process), `FOREGROUND_SERVICE`,
+  `FOREGROUND_SERVICE_SPECIAL_USE` and `POST_NOTIFICATIONS`. Camera,
+  location etc. stay in AVM and are forwarded.
+- Engine binaries: the slot ships its own copy of `libtawcroot.so`,
+  `libbinderd.so`, `libvine_helper.so` (and GPU libs). Executing another
+  package's native libs is not something to rely on across vendors and
+  SELinux policies. Cost: ~APK size × N; the slot module reuses the app's
+  native build outputs, so there is one source of truth.
+
+## 4. IPC: `ISlot` (AIDL)
+
+Protected by `<permission android:name="org.androidvirtualmachine.permission.SLOT_CONTROL" android:protectionLevel="signature"/>`
+declared by every slot; the service is `exported` only with that
+permission, and every call also checks `Binder.getCallingUid()` against
+AVM's uid (from `PackageManager`).
+
+| Call | Purpose |
+|---|---|
+| `helperCommand(String line): String` | Pass-through of today's helper protocol (`helper/HelperProtocol.kt`): start, stop, pause, list apps, snapshots, … |
+| `events(ISlotEvents cb)` | Helper events (boot progress, state changes) pushed back to AVM |
+| `openDisplay(): ParcelFileDescriptor` | The instance's `vinefb` opened read-only by the slot; AVM mmaps the fd instead of opening a path |
+| `input(byte[] packed)` | Touch / key / text, batched (today's `sendTouch`/`sendKey`/`sendText`) |
+| `importRom(ParcelFileDescriptor vrom)` | AVM streams a ROM image it holds; the slot extracts it into its own instance dir |
+| `hardware(String kind, byte[] data)` | Hardware-bridge samples (sensors, location, camera frames later) forwarded into the guest |
+| `wipe()` | Delete the instance's data in the slot |
+
+Display zero-copy (AHardwareBuffer over a socket) comes later; the first
+version passes the existing shared-memory framebuffer as an fd.
+
+## 5. What stays the same
+
+The helper, tawcroot, binderd and the guest boot are unchanged: they run
+exactly as today, just in another package's process and directory. The
+changes are in the Kotlin app (`VineVMManager` gains a slot-backed
+`HelperClient` transport), in `VineRuntime.openDisplay` (fd instead of
+path), and the new `slot/` module.
+
+## 6. Limits
+
+- **Phantom process killer is system-wide**: Android 12+ caps phantom
+  processes at 32 across *all* apps, so slots do not raise the budget; the
+  user still has to disable the monitor (as for one instance).
+- Memory: each slot is a separate process tree; same per-instance cost as
+  today (~1.5–2 GB for Android 13).
+- The user installs one slot APK per concurrently isolated instance.
+- Slots isolate instances from each other and from AVM's own data. They do
+  not isolate apps *inside* one guest from each other (DESIGN §5).
+
+## 7. Implementation order
+
+1. `slot/` module + flavor, `SlotService`, signature permission, caller-uid
+   check; CI builds `slot1` alongside the app.
+2. `VineRuntime.openDisplay(fd)`; `HelperClient` transport abstraction
+   (process pipe vs. `ISlot`).
+3. ROM import into a slot; start/stop/display/input end to end.
+4. Events, snapshots, app list, shortcuts through the slot.
+5. Hardware-bridge forwarding (lands with phase 3's virtual HALs).
