@@ -207,6 +207,26 @@ long tawcroot_dac_check_delete(int dirfd, const char *path)
 	return 0;
 }
 
+long tawcroot_dac_check_times(int dirfd, const char *path, int follow, int to_now)
+{
+	if (!tawcroot_dac_on() || !path) return 0;
+	struct who w;
+	who_init(&w, 0);
+	if (w.uid == 0) return 0;
+
+	TAWCROOT_PATH_SCRATCH_AUTO(scratch);
+	struct walk wk;
+	long r = walk_begin(&wk, &w, dirfd, path, scratch->buf[0]);
+	if (r) return r == WALK_DECIDED_ALLOW ? 0 : r;
+
+	struct stat st;
+	if (leaf_stat(&wk, follow, &st)) return 0;
+	if (st.st_uid == w.uid) return 0;
+	/* "Now" may be set by anyone who can write; explicit times only by the owner. */
+	if (to_now) return permitted(&w, &st, TAWC_DAC_MAY_WRITE) ? 0 : TAWC_EACCES;
+	return TAWC_EPERM;
+}
+
 long tawcroot_dac_check_owner(int dirfd, const char *path, int follow)
 {
 	if (!tawcroot_dac_on() || !path) return 0;

@@ -34,6 +34,7 @@
 #include "tawc_string.h"
 #include "tawc_uapi.h"
 #include "usercopy.h"
+#include "dac.h"
 
 /* Keep the collection caps in lockstep with the exec_state
  * serialization caps — collecting more than the writer can serialize
@@ -182,6 +183,17 @@ static long do_exec_path(struct exec_scratch *scratch, const char *path,
                          char *const *guest_argv, char *const *guest_envp)
 {
 	if (!path) return TAWC_EFAULT;
+
+	/* --dac: execute permission on the image, search on the way (dac.h). */
+	if (tawcroot_dac_on()) {
+		tawcroot_path_result r = tawcroot_path_translate(path, scratch->suffix,
+			sizeof scratch->suffix, TAWCROOT_PATH_FOLLOW, TAWCROOT_PATH_INTENT_READ);
+		if (!r.err) {
+			long de = tawcroot_dac_check(r.base_fd, scratch->suffix[0] ? scratch->suffix : ".",
+						     TAWC_DAC_MAY_EXEC, TAWC_DAC_FOLLOW);
+			if (de) return de;
+		}
+	}
 
 	/* Linux bprm_stack_limits: min(soft stack / 4, 6 MiB), with a
 	 * 32-page floor. Query the kernel without libc from SIGSYS. */

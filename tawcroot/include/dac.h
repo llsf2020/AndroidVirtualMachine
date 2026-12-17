@@ -16,11 +16,13 @@
  * Covered: openat/open (leaf r/w, O_CREAT on the parent, search on every
  * directory component below the translated dirfd), faccessat/access
  * (real ids, as the kernel does), mkdir/mknod/symlink (parent w+x),
- * unlink/rmdir (parent w+x, sticky bit), rename (both ends), truncate
- * (leaf w), chmod (owner only). Root (fsuid 0) bypasses read/write and
- * search; execute needs any x bit on a non-directory.
- * Not yet: execve, link(2) source, utimensat, rename of a directory
- * across parents (needs w on the directory itself).
+ * unlink/rmdir (parent w+x, sticky bit), rename (both ends), link (new
+ * name), truncate (leaf w), chmod (owner only), utimensat (owner, or w
+ * for "now"), execve/execveat by path (x on the leaf, search on the way).
+ * Root (fsuid 0) bypasses read/write and search; execute needs any x
+ * bit on a non-directory.
+ * Not yet: fexecve on an fd, rename of a directory across parents (needs
+ * w on the directory itself), protected_hardlinks for link(2) sources.
  */
 
 #pragma once
@@ -52,6 +54,11 @@ long tawcroot_dac_check_create(int dirfd, const char *path);
  * write + search on the parent; in a sticky parent only the entry's or
  * the directory's owner. 0, TAWC_EACCES or TAWC_EPERM (sticky). */
 long tawcroot_dac_check_delete(int dirfd, const char *path);
+
+/* utimensat: `to_now` (times NULL or both UTIME_NOW) needs ownership or
+ * write permission (else TAWC_EACCES); explicit times need ownership
+ * (else TAWC_EPERM). */
+long tawcroot_dac_check_times(int dirfd, const char *path, int follow, int to_now);
 
 /* Owner-only metadata changes (chmod): 0 or TAWC_EPERM. */
 long tawcroot_dac_check_owner(int dirfd, const char *path, int follow);

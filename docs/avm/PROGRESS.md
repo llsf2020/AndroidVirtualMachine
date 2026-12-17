@@ -64,8 +64,10 @@ Update this file in the same commit as the work it describes.
         unlink/rmdir (parent w+x, sticky bit → EPERM), rename (both ends),
         truncate (w), chmod (owner only). opendir is covered by step 1
         (open O_DIRECTORY needs r).
-  - [ ] step 2b: execve (x), link(2), utimensat, rename of a directory
-        across parents
+  - [x] step 2b: execve/execveat by path (x, search on the way), link
+        (new name), utimensat (owner, or w for "now"; both-OMIT untouched)
+  - [ ] later: fexecve on an fd, rename of a directory across parents,
+        protected_hardlinks
   - [ ] step 3: turn on in the app's rootless engine after a device boot
 - [x] Slot APK design: process model, IPC, instance ↔ slot assignment
       ([SLOTS.md](SLOTS.md)).

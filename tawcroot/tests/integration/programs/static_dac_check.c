@@ -137,6 +137,19 @@ static int as_app_b(void)
 	if (unlink(at(1, "s/fa"))) FAIL(60);
 	/* Into our own dir (rename target created) from a writable one. */
 	if (rename(at(1, "s/fb"), at(2, "b2/fb"))) FAIL(61);
+	/* link: the new name is a create in root's dir. */
+	errno = 0; fails(link(at(1, "pub/ro"), at(2, "pub/hl")), EACCES, "link pub/hl", 62);
+	/* utimensat: "now" with write permission yes, explicit times no. */
+	if (utimensat(AT_FDCWD, at(1, "pub/wr"), NULL, 0)) FAIL(63);
+	struct timespec ts[2] = { { 1, 0 }, { 1, 0 } };
+	errno = 0; fails(utimensat(AT_FDCWD, at(1, "pub/wr"), ts, 0), EPERM, "utimensat pub/wr times", 64);
+	errno = 0; fails(utimensat(AT_FDCWD, at(1, "pub/ro"), NULL, 0), EACCES, "utimensat pub/ro now", 65);
+	struct timespec omit[2] = { { 0, UTIME_OMIT }, { 0, UTIME_OMIT } };
+	if (utimensat(AT_FDCWD, at(1, "pub/ro"), omit, 0)) FAIL(66);
+	/* execve: root's 0700 file. The host kernel would run it (the app
+	 * uid owns every file); the emulated rules must not. */
+	char *const no_args[] = { "x", NULL };
+	errno = 0; fails(execv(at(1, "pub/rootonly"), no_args), EACCES, "execv pub/rootonly", 67);
 	return 0;
 }
 
@@ -191,6 +204,7 @@ int main(int argc, char **argv)
 	make_file("s/fa", 0644, APP_A, APP_A, 73);
 	make_file("s/fb", 0644, APP_B, APP_B, 74);
 	make_dir("b2", 0700, APP_B, APP_B, 75);
+	make_file("pub/rootonly", 0700, 0, 0, 77);
 
 	run_child(as_app_b, 11);
 	run_child(as_app_a, 12);

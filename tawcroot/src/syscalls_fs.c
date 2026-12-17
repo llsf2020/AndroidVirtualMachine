@@ -46,6 +46,10 @@
 #include "namespace.h"
 #include "owners.h"
 #include "dac.h"
+
+/* <linux/stat.h> values; not every libc we build against exports them. */
+#define DAC_UTIME_NOW  ((1L << 30) - 1L)
+#define DAC_UTIME_OMIT ((1L << 30) - 2L)
 #include "io.h"
 #include "linkobjs.h"
 #include "linkstore.h"
@@ -1603,6 +1607,22 @@ static long handle_utimensat(const tawcroot_syscall_args *args,
 			      pmode, TAWCROOT_PATH_INTENT_WRITE, &t);
 	if (e) return e;
 	const char *p = t.is_root ? "." : t.path;
+	if (tawcroot_dac_on()) {
+		/* Kernel: NULL times or both UTIME_NOW is "touch"; both
+		 * UTIME_OMIT changes nothing; anything else sets times. */
+		int to_now = 1, noop = 0;
+		if (args->c) {
+			struct { long sec, nsec; } ts[2];
+			long ce = tawc_copy_from_guest(ts, sizeof ts, (const void *)(uintptr_t)args->c);
+			if (ce < 0) return ce;
+			noop = ts[0].nsec == DAC_UTIME_OMIT && ts[1].nsec == DAC_UTIME_OMIT;
+			to_now = ts[0].nsec == DAC_UTIME_NOW && ts[1].nsec == DAC_UTIME_NOW;
+		}
+		if (!noop) {
+			e = tawcroot_dac_check_times(t.fd, p, !(flags & AT_SYMLINK_NOFOLLOW), to_now);
+			if (e) return e;
+		}
+	}
 
 	/* Hardlink emulation: NOFOLLOW times on an emulated name land on
 	 * the object (the shared file's real mtime, visible through every
@@ -2479,6 +2499,8 @@ static long linkat_impl(const tawcroot_syscall_args *args, ucontext_t *uc)
 	/* Kernel: a root/empty operand to link is ENOENT (the empty-name
 	 * lookup), not EINVAL. */
 	if (told.is_root || tnew.is_root) return TAWC_ENOENT;
+	e2 = tawcroot_dac_check_create(tnew.fd, tnew.path);
+	if (e2) return e2;
 
 	/* RO-bind source: refuse with EXDEV, deliberately. Kernel-faithful
 	 * for every cross-fs RO bind (system partitions, shared storage;
