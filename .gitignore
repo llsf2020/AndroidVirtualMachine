@@ -137,3 +137,7 @@ deps/cleat/
 deps/mesa/
 deps/gfxstream/
 deps/rutabaga_gfx/
+
+# AndroidVirtualMachine: local-only
+reference/
+.sync/

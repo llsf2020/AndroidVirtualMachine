@@ -1,3 +1,26 @@
+# AndroidVirtualMachine
+
+**A second, stock Android inside an ordinary app, without root, built entirely from source.**
+
+AndroidVirtualMachine (AVM) aims at a VMOS-like experience that you can audit:
+
+- **Like a real phone**: virtual sensors, location, camera, telephony and a
+  coherent device identity, so ordinary apps run as they would on hardware.
+- **Stock Android inside**: AOSP built from source (Android 13 first, then 14 and 15).
+- **Isolated**: the guest cannot reach the host's data; instances and the apps
+  inside them are isolated from each other.
+- **Nothing hidden**: no telemetry, no analytics, no closed binaries; every
+  artefact is built in public CI from pinned sources.
+
+Status: early. See [design](docs/avm/DESIGN.md), [progress](docs/avm/PROGRESS.md)
+and [decisions](docs/avm/DECISIONS.md).
+
+AVM is a fork of **[Wayondroid](https://github.com/yoro1836/wayondroid)** by
+its authors, whose rootless engine (tawcroot + userspace binder) it builds on.
+Licensed under GPL-3.0, like upstream. Upstream's README follows unchanged.
+
+---
+
 <div align="center">
 
 # 🌿 Wayondroid

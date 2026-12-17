@@ -1,0 +1,32 @@
+# Progress
+
+Status per phase (phases are defined in [DESIGN §9](DESIGN.md#9-roadmap)).
+Update this file in the same commit as the work it describes.
+
+## Phase 0 · Fork, audit, CI, docs
+
+- [x] Survey open-source projects (twoyi, Wayondroid, NestBox, VMOS open ROM,
+      VirtualApp family, redroid, Waydroid). Result: DESIGN §2.
+- [x] Import Wayondroid with full history (159 upstream commits).
+- [x] Audit for hidden payloads:
+  - deps pinned by commit SHA and sha256: OK
+  - no prebuilt binaries in git apart from the Gradle wrapper: OK
+  - app permissions: storage, network, notifications, foreground service: OK
+  - **found**: the app fetched a ROM catalogue from a third-party domain
+    without being asked → disabled (D-006)
+- [x] GitHub Actions: debug APK, unit tests + ktlint, native test suites.
+- [x] Design, decisions and progress docs.
+- [ ] First green CI run.
+
+## Phase 1 · Boot on test devices, rebrand
+
+- [ ] Fix whatever the first CI runs surface.
+- [ ] Rebrand: application id / namespace away from `com.hexadecinull.vineos`,
+      app name, icons.
+- [ ] Boot Waydroid LineageOS 20 (`waydroid_arm64_only`) on at least one
+      test device; record device, host Android version, result.
+- [ ] CI check that fails on analytics/telemetry dependencies.
+
+## Phase 2 and later
+
+Not started.

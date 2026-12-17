@@ -3,6 +3,7 @@ package com.hexadecinull.vineos.data.repository
 import android.content.Context
 import android.net.Uri
 import android.os.StatFs
+import com.hexadecinull.vineos.BuildConfig
 import com.hexadecinull.vineos.data.models.DownloadProgress
 import com.hexadecinull.vineos.data.models.ROMDownloadState
 import com.hexadecinull.vineos.data.models.ROMImage
@@ -41,6 +42,11 @@ class ROMRepository @Inject constructor(@ApplicationContext private val context:
 
     suspend fun fetchManifest(): Result<List<ROMImage>> = withContext(Dispatchers.IO) {
         runCatching {
+            // No remote ROM catalogue unless the build names one (-PromManifestUrl=...): by default the app never contacts any server.
+            if (MANIFEST_URL.isBlank()) {
+                _manifestRoms.value = emptyList()
+                return@runCatching emptyList()
+            }
             val request = Request.Builder().url(MANIFEST_URL).build()
             val body = httpClient.newCall(request).execute().use { response ->
                 if (!response.isSuccessful) error("HTTP ${response.code}")
@@ -254,7 +260,7 @@ class ROMRepository @Inject constructor(@ApplicationContext private val context:
     )
 
     companion object {
-        private const val MANIFEST_URL = "https://vineos.hexadecinull.dpdns.org/roms/manifest.json"
+        private val MANIFEST_URL: String = BuildConfig.ROM_MANIFEST_URL
         private const val BUFFER_SIZE = 64 * 1024
         private const val PROGRESS_INTERVAL_MS = 250L
         private const val MB = 1024L * 1024L

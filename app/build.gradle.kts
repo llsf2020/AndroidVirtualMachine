@@ -30,6 +30,10 @@ android {
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
 
+        // Remote ROM catalogue. Empty by default, so the app never contacts a server on its own.
+        val romManifestUrl = (project.findProperty("romManifestUrl") as String?).orEmpty()
+        buildConfigField("String", "ROM_MANIFEST_URL", "\"$romManifestUrl\"")
+
         ndk {
             // Matches the host ABIs AbiCompat knows how to run natively or via QEMU; armeabi is excluded since no 32-bit-only ARM devices ship with Android 8+ (minSdk 26) in practice
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
