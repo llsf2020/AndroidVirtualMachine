@@ -45,6 +45,7 @@
 #include "identity.h"
 #include "namespace.h"
 #include "owners.h"
+#include "dac.h"
 #include "io.h"
 #include "linkobjs.h"
 #include "linkstore.h"
@@ -475,6 +476,24 @@ static long handle_openat(const tawcroot_syscall_args *args, ucontext_t *uc)
 	 * needs the kernel to follow through the host root, not the
 	 * bind src. See test_prod_rootfs.c::prod_rootfs_cross_bind_abs_symlink
 	 * and docs/tawcroot/path-translation.md "Cross-bind absolute symlinks". */
+	/* --dac: the guest's own permission rules before the kernel's
+	 * (which only ever sees the app uid). O_PATH needs only search. */
+	if (tawcroot_dac_on()) {
+		int want = 0;
+		if (!(flags & O_PATH)) {
+			switch (flags & O_ACCMODE) {
+			case O_RDONLY: want = TAWC_DAC_MAY_READ; break;
+			case O_WRONLY: want = TAWC_DAC_MAY_WRITE; break;
+			default:       want = TAWC_DAC_MAY_READ | TAWC_DAC_MAY_WRITE; break;
+			}
+			if (flags & O_TRUNC) want |= TAWC_DAC_MAY_WRITE;
+		}
+		int df = (flags & O_NOFOLLOW) ? 0 : TAWC_DAC_FOLLOW;
+		if (flags & O_CREAT) df |= TAWC_DAC_CREATE;
+		long de = tawcroot_dac_check(t.fd, p, want, df);
+		if (de) return de;
+	}
+
 	/* --owners: an O_CREAT that actually creates records the creator. */
 	int creating = 0;
 	if (tawcroot_owners_on() && (flags & O_CREAT)) {
@@ -1220,6 +1239,12 @@ static long handle_faccessat(const tawcroot_syscall_args *args, ucontext_t *uc)
 	 * xbps's `xbps_pkgdb_lock`, observed as
 	 * `[pkgdb] rootdir /: No such file or directory`. */
 	const char *p = t.is_root ? "." : t.path;
+	/* --dac: access(2) answers for the real ids. F_OK only searches. */
+	if (tawcroot_dac_on()) {
+		long de = tawcroot_dac_check(t.fd, p, mode & 7,
+					     TAWC_DAC_FOLLOW | TAWC_DAC_REAL_IDS);
+		if (de) return de;
+	}
 	return TAWC_RAW(TAWC_SYS_faccessat, t.fd, (long)p,
 	                mode, 0, 0, 0);
 }

@@ -47,6 +47,7 @@
 #include "linkstore.h"
 #include "namespace.h"
 #include "owners.h"
+#include "dac.h"
 #include "cgroup.h"
 #include "netemu.h"
 #include "mounts.h"
@@ -224,7 +225,7 @@ static __attribute__((noreturn)) void usage(int code)
 	            "  tawcroot-testhost -r ROOTFS [-b SRC:DST[:ro]]...\n");
 #else
 	tawc_io_str("tawcroot: usage:\n"
-	            "  tawcroot -r ROOTFS [--host-user] [--init [--all-caps] [--fake-net]] [--cgroup] [--owners] [-b SRC:DST[:ro]]... -- CMD [ARGS...]\n"
+	            "  tawcroot -r ROOTFS [--host-user] [--init [--all-caps] [--fake-net]] [--cgroup] [--owners [--dac]] [-b SRC:DST[:ro]]... -- CMD [ARGS...]\n"
 	            "  tawcroot --exec-child <fd>\n");
 #endif
 	tawc_exit_group(code);
@@ -475,6 +476,7 @@ __attribute__((noreturn)) static void prod_main(int argc, char **argv)
 	int         cgroup    = 0;
 	int         fake_net  = 0;
 	int         owners    = 0;
+	int         dac       = 0;
 
 	int i = 1;
 	while (i < argc) {
@@ -500,6 +502,9 @@ __attribute__((noreturn)) static void prod_main(int argc, char **argv)
 			i++;
 		} else if (tawc_streq(argv[i], "--owners")) {
 			owners = 1;
+			i++;
+		} else if (tawc_streq(argv[i], "--dac")) {
+			dac = 1;
 			i++;
 		} else if (tawc_streq(argv[i], "-b")) {
 			if (i + 1 >= argc) usage(2);
@@ -541,6 +546,9 @@ __attribute__((noreturn)) static void prod_main(int argc, char **argv)
 		tawc_io_str("tawcroot: --owners needs a store dir (<rootfs>/../tawcroot)\n");
 		tawc_exit_group(96);
 	}
+	/* --dac decides from the virtual owners, so it needs --owners. */
+	if (dac && !owners) usage(2);
+	if (dac) tawcroot_dac_setup();
 	if (host_user) {
 		tawc_identity id = { 0 };
 		id.ruid = id.euid = id.suid = id.fsuid = (uint32_t)tawc_getuid();

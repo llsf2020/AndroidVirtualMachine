@@ -45,6 +45,21 @@ Update this file in the same commit as the work it describes.
       libva, VNC, encoders, built by redroid; spike-only, replaced by
       source-built AVM components before shipping.
 
-## Phase 2 and later
+## Phase 2 · Isolation (D-011), device profiles
+
+- [ ] Soft DAC emulation in tawcroot (`--dac`, needs `--owners`; off by
+      default until a device boot confirms the rootfs owners are right):
+  - [x] step 1: open/openat (leaf r/w, O_CREAT parent w+x, search on every
+        directory component) and faccessat/access (real ids);
+        `tests/integration/test_dac.c`
+  - [ ] step 2: execve (x), mkdir/mknod/symlink/link/unlink/rmdir/rename
+        (parent w+x, sticky bit), truncate, chmod/utimens (owner only),
+        opendir via getdents
+  - [ ] step 3: turn on in the app's rootless engine after a device boot
+- [ ] Slot APK design: process model, IPC, instance ↔ slot assignment.
+- [ ] Slot APK implementation.
+- [ ] Device profiles (DESIGN §4).
+
+## Phase 3 and later
 
 Not started.

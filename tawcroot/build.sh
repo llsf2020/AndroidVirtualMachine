@@ -202,6 +202,7 @@ SRC_C_PROD=(
     "$TAWCROOT_DIR/src/gamepad.c"
     "$TAWCROOT_DIR/src/binder.c"
     "$TAWCROOT_DIR/src/owners.c"
+    "$TAWCROOT_DIR/src/dac.c"
     "$TAWCROOT_DIR/src/linkstore.c"
     "$TAWCROOT_DIR/src/dirent_filter.c"
     "$TAWCROOT_DIR/src/syscalls_control.c"

@@ -94,3 +94,18 @@ Newest last. Each entry: date, decision, why, consequences.
 - **To audit**: redroid's manifest pulls `device_redroid-prebuilts`
   (prebuilt binaries). Must be rebuilt from source or replaced before
   anything is shipped (G4).
+
+## D-011 · 2026-12-17 · Isolation: soft DAC in the guest + slot APKs between instances
+
+- **Decision**:
+  1. Inside a guest, emulate Unix DAC (owner/group/mode checks) in tawcroot
+     from the owner store. Best-effort: it reproduces real-phone behaviour
+     for well-behaved apps; guest native code can bypass it (DESIGN §5).
+  2. Between instances, hard isolation through **slot APKs**: small
+     companion APKs, each with its own uid; an instance runs inside a slot's
+     process, so the host kernel separates instances.
+  3. AVF/pKVM backend (hard app ↔ app isolation): not now; revisit later.
+- **Why**: hard isolation inside one uid is impossible rootless; slot APKs
+  are the only rootless way to get a kernel boundary between instances.
+- **Cost**: one extra APK per concurrently isolated instance; IPC between the
+  main app and the slots.
