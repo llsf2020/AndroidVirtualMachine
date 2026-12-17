@@ -75,7 +75,13 @@ Update this file in the same commit as the work it describes.
   - [x] step 1: `slot/` module (flavors slot1…slot4), `SlotService` with
         `ISlot` AIDL, signature permission `SLOT_CONTROL` (declared by the
         app and every slot), caller-uid check; CI builds slot1.
-  - [ ] step 2: `VineRuntime.openDisplay(fd)`, slot transport for `HelperClient`
+  - [x] step 2: `VineRuntime.openDisplayFd/reopenDisplayFd` (vinefb mapped
+        from a binder-passed fd; GPU zero-copy off for slots until the GPU
+        socket is passed too); `ISlot` v2 (`startEngine` hands out the
+        engine's stdin/stdout/stderr pipes, `engineExitCode`, `waitEngine`,
+        `stopEngine`, `openDisplay`); `SlotProcess` wraps them as a
+        `Process` so `HelperClient` runs unchanged; CI keeps the two
+        `ISlot.aidl` copies identical
   - [ ] step 3: ROM import, start/stop/display/input end to end
   - [ ] step 4: events, snapshots, app list, shortcuts
   - [ ] step 5: hardware-bridge forwarding

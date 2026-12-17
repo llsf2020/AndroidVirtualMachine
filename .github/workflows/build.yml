@@ -52,6 +52,8 @@ jobs:
       - run: ./gradlew :app:ktlintCheck :slot:ktlintCheck :app:testDebugUnitTest --stacktrace
       - name: No telemetry / analytics / ads SDKs (goal G4)
         run: bash scripts/ci/check-no-telemetry.sh
+      - name: Slot AIDL copies match
+        run: bash scripts/ci/check-slot-aidl.sh
       - if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

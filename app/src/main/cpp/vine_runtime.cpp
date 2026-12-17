@@ -78,6 +78,35 @@ Java_org_androidvirtualmachine_native_VineRuntime_openDisplay(JNIEnv* env, jobje
     return handle;
 }
 
+// A vinefb fd from a slot APK (docs/avm/SLOTS.md). The fd stays the caller's.
+JNIEXPORT jlong JNICALL
+Java_org_androidvirtualmachine_native_VineRuntime_openDisplayFd(JNIEnv*, jobject, jint fd) {
+    auto display = std::make_unique<vine::display::DisplayBridge>();
+    std::string error;
+    if (!display->open_fd(fd, &error)) {
+        VINE_LOGW("openDisplayFd: %s", error.c_str());
+        return 0;
+    }
+    std::lock_guard<std::mutex> lock(g_mutex);
+    const jlong handle = g_next_display++;
+    g_displays[handle] = std::move(display);
+    return handle;
+}
+
+// The slot reported a new vinefb (guest restart): map the new fd in place.
+JNIEXPORT jboolean JNICALL
+Java_org_androidvirtualmachine_native_VineRuntime_reopenDisplayFd(JNIEnv*, jobject, jlong handle, jint fd) {
+    std::lock_guard<std::mutex> lock(g_mutex);
+    auto it = g_displays.find(handle);
+    if (it == g_displays.end()) return JNI_FALSE;
+    std::string error;
+    if (!it->second->open_fd(fd, &error)) {
+        VINE_LOGW("reopenDisplayFd: %s", error.c_str());
+        return JNI_FALSE;
+    }
+    return JNI_TRUE;
+}
+
 JNIEXPORT void JNICALL
 Java_org_androidvirtualmachine_native_VineRuntime_closeDisplay(JNIEnv*, jobject, jlong handle) {
     std::unique_ptr<vine::display::DisplayBridge> doomed;

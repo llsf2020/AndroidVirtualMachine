@@ -39,6 +39,16 @@ bool DisplayBridge::open(const std::string& vinefb_path, std::string* error) {
     return reader_.open(vinefb_path, error);
 }
 
+bool DisplayBridge::open_fd(int fd, std::string* error) {
+    std::lock_guard<std::mutex> lock(window_mutex_);
+    gpu_.set_vinefb_fd(fd);
+    gpu_.reset();
+    const bool ok = reader_.open_fd(fd, error);
+    last_seq_ = 0;
+    force_redraw_.store(true);
+    return ok;
+}
+
 void DisplayBridge::close() {
     stop();
     set_surface(nullptr);

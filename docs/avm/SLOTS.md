@@ -70,7 +70,13 @@ AVM's uid (from `PackageManager`).
 | `wipe()` | Delete the instance's data in the slot |
 
 Display zero-copy (AHardwareBuffer over a socket) comes later; the first
-version passes the existing shared-memory framebuffer as an fd.
+version passes the existing shared-memory framebuffer as an fd. Until the
+GPU server's socket is passed as well, slot instances run with GPU
+acceleration off (the presenter finds its socket by the vinefb path).
+
+As built (ISlot v2): `startEngine()` returns the engine's stdin, stdout and
+stderr as pipe ends; the app wraps them in `SlotProcess`, a `Process`, so
+the existing `HelperClient` and helper protocol run over them unchanged.
 
 ## 5. What stays the same
 

@@ -77,6 +77,8 @@ int64_t now_ms() {
 class GpuPresenter::ShownAck {
 public:
     explicit ShownAck(const std::string& path) : fd_(open(path.c_str(), O_WRONLY | O_CLOEXEC)) {}
+    // A vinefb fd passed in by a slot APK: our own duplicate, the caller keeps theirs
+    explicit ShownAck(int fd) : fd_(fd >= 0 ? fcntl(fd, F_DUPFD_CLOEXEC, 0) : -1) {}
     ~ShownAck() {
         if (fd_ >= 0) close(fd_);
     }
@@ -110,6 +112,14 @@ void on_complete(void* data, ASurfaceTransactionStats*) {
 void GpuPresenter::set_vinefb(const std::string& path) {
     vinefb_path_ = path;
     ack_ = std::make_shared<ShownAck>(path);
+}
+
+void GpuPresenter::set_vinefb_fd(int fd) {
+    // The GPU server's socket is named after the vinefb path (gpu_ahb_socket);
+    // with only an fd there is none to reach, so present() fails and slot
+    // instances run with GPU acceleration off until the socket is passed too.
+    vinefb_path_.clear();
+    ack_ = std::make_shared<ShownAck>(fd);
 }
 
 GpuPresenter::~GpuPresenter() {

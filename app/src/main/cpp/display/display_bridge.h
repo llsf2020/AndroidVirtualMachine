@@ -30,6 +30,10 @@ public:
     DisplayBridge& operator=(const DisplayBridge&) = delete;
 
     bool open(const std::string& vinefb_path, std::string* error);
+    // A vinefb fd from a slot APK; call again with the new fd when the slot
+    // reports that the guest made a new file (no path to poll). The fd stays
+    // the caller's.
+    bool open_fd(int fd, std::string* error);
     void close();
 
     // Takes its own reference on the window; pass nullptr to detach.

@@ -30,6 +30,8 @@ public:
     // The vinefb file names the GPU server's socket (gpu_ahb_socket) and
     // takes host_shown_seq
     void set_vinefb(const std::string& path);
+    // Same for a vinefb fd from a slot APK (docs/avm/SLOTS.md); no GPU path yet.
+    void set_vinefb_fd(int fd);
     // A new window (or none): the surface control goes with the old one
     void set_window(ANativeWindow* window);
     // Shows the resource (frame seq) over the window's buffer, which must

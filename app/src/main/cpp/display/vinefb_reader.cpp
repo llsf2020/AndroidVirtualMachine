@@ -20,21 +20,35 @@ bool VineFbReader::open(const std::string& path, std::string* error) {
         if (error) *error = "cannot open " + path + ": " + strerror(errno);
         return false;
     }
+    const bool ok = map_fd(fd, error);
+    ::close(fd);
+    if (ok) path_ = path;
+    return ok;
+}
+
+bool VineFbReader::open_fd(int fd, std::string* error) {
+    close();
+    path_.clear();
+    if (fd < 0) {
+        if (error) *error = "no display fd";
+        return false;
+    }
+    return map_fd(fd, error);
+}
+
+bool VineFbReader::map_fd(int fd, std::string* error) {
     struct stat st{};
     if (fstat(fd, &st) != 0 || (size_t)st.st_size < kVineFbHeaderSize) {
-        ::close(fd);
         if (error) *error = "display buffer is missing or too small";
         return false;
     }
     void* map = mmap(nullptr, (size_t)st.st_size, PROT_READ, MAP_SHARED, fd, 0);
-    ::close(fd);
     if (map == MAP_FAILED) {
         if (error) *error = std::string("mmap: ") + strerror(errno);
         return false;
     }
     base_ = map;
     size_ = (size_t)st.st_size;
-    path_ = path;
     dev_ = (uint64_t)st.st_dev;
     ino_ = (uint64_t)st.st_ino;
     return true;

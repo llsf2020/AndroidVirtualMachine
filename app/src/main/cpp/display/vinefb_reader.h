@@ -31,6 +31,10 @@ public:
     VineFbReader& operator=(const VineFbReader&) = delete;
 
     bool open(const std::string& path, std::string* error);
+    // Maps a vinefb another process opened for us (a slot APK passes it over
+    // binder, docs/avm/SLOTS.md). The fd stays the caller's. There is no path
+    // to watch, so replaced() is false: the owner hands over a new fd instead.
+    bool open_fd(int fd, std::string* error);
     void close();
     bool is_open() const { return base_ != nullptr; }
 
@@ -49,6 +53,7 @@ public:
     bool copy_frame(uint8_t* dst, size_t dst_stride, uint32_t dst_rows, FrameInfo* info);
 
 private:
+    bool map_fd(int fd, std::string* error);
     const VineFbHeader* hdr() const { return static_cast<const VineFbHeader*>(base_); }
     bool valid_geometry(const VineFbHeader& h) const;
 

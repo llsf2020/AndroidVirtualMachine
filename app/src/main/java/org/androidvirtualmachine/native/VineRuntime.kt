@@ -22,6 +22,12 @@ object VineRuntime {
     // Opens <instance>/shared/vinefb, returns 0 while the guest has not created it yet
     external fun openDisplay(vinefbPath: String): Long
 
+    /** A vinefb fd passed over binder by a slot APK (docs/avm/SLOTS.md); the fd stays the caller's. */
+    external fun openDisplayFd(fd: Int): Long
+
+    /** Maps the slot's new vinefb fd after a guest restart. */
+    external fun reopenDisplayFd(handle: Long, fd: Int): Boolean
+
     external fun closeDisplay(handle: Long)
 
     external fun attachSurface(handle: Long, surface: Surface?)
