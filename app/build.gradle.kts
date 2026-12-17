@@ -18,12 +18,12 @@ plugins {
 }
 
 android {
-    namespace = "com.hexadecinull.vineos"
+    namespace = "org.androidvirtualmachine"
     compileSdk = 37
 
     defaultConfig {
-        applicationId = "com.hexadecinull.vineos"
-        minSdk = 26
+        applicationId = "org.androidvirtualmachine"
+        minSdk = 28
         targetSdk = 37
         versionCode = 1
         versionName = "0.1.0-alpha"
@@ -35,7 +35,7 @@ android {
         buildConfigField("String", "ROM_MANIFEST_URL", "\"$romManifestUrl\"")
 
         ndk {
-            // Matches the host ABIs AbiCompat knows how to run natively or via QEMU; armeabi is excluded since no 32-bit-only ARM devices ship with Android 8+ (minSdk 26) in practice
+            // Matches the host ABIs AbiCompat knows how to run natively or via QEMU; armeabi is excluded since no 32-bit-only ARM devices ship with Android 9+ (minSdk 28) in practice
             abiFilters += listOf("arm64-v8a", "armeabi-v7a", "x86_64", "x86")
         }
 

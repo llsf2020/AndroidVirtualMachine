@@ -14,7 +14,7 @@ service vine-net /system/bin/sh /system/etc/vine/net.sh
     disabled
     oneshot
 
-service vine-agent /system/bin/app_process -Djava.class.path=/system/framework/vine-agent.jar /system/bin com.hexadecinull.vineos.agent.VineAgent
+service vine-agent /system/bin/app_process -Djava.class.path=/system/framework/vine-agent.jar /system/bin org.androidvirtualmachine.agent.VineAgent
     class late_start
     user root
     group root

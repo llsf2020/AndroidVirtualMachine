@@ -45,27 +45,27 @@ auto with_display(jlong handle, Fn fn, decltype(fn(std::declval<vine::display::D
 extern "C" {
 
 JNIEXPORT jstring JNICALL
-Java_com_hexadecinull_vineos_native_VineRuntime_getRuntimeVersion(JNIEnv* env, jobject) {
+Java_org_androidvirtualmachine_native_VineRuntime_getRuntimeVersion(JNIEnv* env, jobject) {
     return s2j(env, "VineRuntime/0.2.0 (C++17)");
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_hexadecinull_vineos_native_VineRuntime_hostSupportsAArch32(JNIEnv*, jobject) {
+Java_org_androidvirtualmachine_native_VineRuntime_hostSupportsAArch32(JNIEnv*, jobject) {
     return vine::host_supports_aarch32() ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_hexadecinull_vineos_native_VineRuntime_probeHost(JNIEnv* env, jobject) {
+Java_org_androidvirtualmachine_native_VineRuntime_probeHost(JNIEnv* env, jobject) {
     return s2j(env, vine::diagnostics::capabilities_to_text(vine::diagnostics::probe_host()));
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_hexadecinull_vineos_native_VineRuntime_verifyQemu(JNIEnv* env, jobject, jstring j_path) {
+Java_org_androidvirtualmachine_native_VineRuntime_verifyQemu(JNIEnv* env, jobject, jstring j_path) {
     return vine::qemu::verify_qemu_binary(j2s(env, j_path)) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT jlong JNICALL
-Java_com_hexadecinull_vineos_native_VineRuntime_openDisplay(JNIEnv* env, jobject, jstring j_path) {
+Java_org_androidvirtualmachine_native_VineRuntime_openDisplay(JNIEnv* env, jobject, jstring j_path) {
     auto display = std::make_unique<vine::display::DisplayBridge>();
     std::string error;
     if (!display->open(j2s(env, j_path), &error)) {
@@ -79,7 +79,7 @@ Java_com_hexadecinull_vineos_native_VineRuntime_openDisplay(JNIEnv* env, jobject
 }
 
 JNIEXPORT void JNICALL
-Java_com_hexadecinull_vineos_native_VineRuntime_closeDisplay(JNIEnv*, jobject, jlong handle) {
+Java_org_androidvirtualmachine_native_VineRuntime_closeDisplay(JNIEnv*, jobject, jlong handle) {
     std::unique_ptr<vine::display::DisplayBridge> doomed;
     {
         std::lock_guard<std::mutex> lock(g_mutex);
@@ -92,35 +92,35 @@ Java_com_hexadecinull_vineos_native_VineRuntime_closeDisplay(JNIEnv*, jobject, j
 }
 
 JNIEXPORT void JNICALL
-Java_com_hexadecinull_vineos_native_VineRuntime_attachSurface(JNIEnv* env, jobject, jlong handle, jobject surface) {
+Java_org_androidvirtualmachine_native_VineRuntime_attachSurface(JNIEnv* env, jobject, jlong handle, jobject surface) {
     ANativeWindow* window = surface ? ANativeWindow_fromSurface(env, surface) : nullptr;
     with_display(handle, [&](vine::display::DisplayBridge& d) { d.set_surface(window); return 0; }, 0);
     if (window) ANativeWindow_release(window); // the bridge holds its own reference
 }
 
 JNIEXPORT void JNICALL
-Java_com_hexadecinull_vineos_native_VineRuntime_detachSurface(JNIEnv*, jobject, jlong handle) {
+Java_org_androidvirtualmachine_native_VineRuntime_detachSurface(JNIEnv*, jobject, jlong handle) {
     with_display(handle, [](vine::display::DisplayBridge& d) { d.set_surface(nullptr); return 0; }, 0);
 }
 
 JNIEXPORT void JNICALL
-Java_com_hexadecinull_vineos_native_VineRuntime_setDisplayFrameRate(JNIEnv*, jobject, jlong handle, jint refresh_hz) {
+Java_org_androidvirtualmachine_native_VineRuntime_setDisplayFrameRate(JNIEnv*, jobject, jlong handle, jint refresh_hz) {
     with_display(handle, [&](vine::display::DisplayBridge& d) { d.set_frame_rate(refresh_hz); return 0; }, 0);
 }
 
 JNIEXPORT jboolean JNICALL
-Java_com_hexadecinull_vineos_native_VineRuntime_startRendering(JNIEnv*, jobject, jlong handle) {
+Java_org_androidvirtualmachine_native_VineRuntime_startRendering(JNIEnv*, jobject, jlong handle) {
     return with_display(handle, [](vine::display::DisplayBridge& d) { return d.start(); }, false) ? JNI_TRUE : JNI_FALSE;
 }
 
 JNIEXPORT void JNICALL
-Java_com_hexadecinull_vineos_native_VineRuntime_stopRendering(JNIEnv*, jobject, jlong handle) {
+Java_org_androidvirtualmachine_native_VineRuntime_stopRendering(JNIEnv*, jobject, jlong handle) {
     with_display(handle, [](vine::display::DisplayBridge& d) { d.stop(); return 0; }, 0);
 }
 
 // {open, rendering, width, height, guest frames, frames drawn}
 JNIEXPORT jlongArray JNICALL
-Java_com_hexadecinull_vineos_native_VineRuntime_displayInfo(JNIEnv* env, jobject, jlong handle) {
+Java_org_androidvirtualmachine_native_VineRuntime_displayInfo(JNIEnv* env, jobject, jlong handle) {
     jlong out[6] = {0, 0, 0, 0, 0, 0};
     with_display(handle, [&](vine::display::DisplayBridge& d) {
         const auto i = d.info();
@@ -138,7 +138,7 @@ Java_com_hexadecinull_vineos_native_VineRuntime_displayInfo(JNIEnv* env, jobject
 }
 
 JNIEXPORT jstring JNICALL
-Java_com_hexadecinull_vineos_shizuku_VineShizukuService_nativeProbeNamespaces(JNIEnv* env, jobject) {
+Java_org_androidvirtualmachine_shizuku_VineShizukuService_nativeProbeNamespaces(JNIEnv* env, jobject) {
     const auto r = vine::diagnostics::probe_namespace_support();
     char buf[256];
     snprintf(buf, sizeof(buf), "unshare_ok=%d;unshare_errno=%d;mount_ok=%d;mount_errno=%d;uid=%d", r.unshare_ok ? 1 : 0,

@@ -25,9 +25,11 @@ Update this file in the same commit as the work it describes.
 
 ## Phase 1 · Boot on test devices, rebrand
 
-- [ ] Fix whatever the first CI runs surface.
-- [ ] Rebrand: application id / namespace away from `com.hexadecinull.vineos`,
-      app name, icons.
+- [x] Fix whatever the first CI runs surface.
+- [x] Minimum host Android 9 (D-008).
+- [x] Rebrand: application id / packages → `org.androidvirtualmachine`,
+      app name "AVM" (D-009).
+- [ ] New app icon.
 - [ ] Boot Waydroid LineageOS 20 (`waydroid_arm64_only`) on at least one
       test device; record device, host Android version, result.
 - [ ] CI check that fails on analytics/telemetry dependencies.

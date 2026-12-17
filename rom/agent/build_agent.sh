@@ -11,7 +11,7 @@ tools="$(ls -d "$sdk"/build-tools/* 2>/dev/null | sort -V | tail -n 1)"
 
 out="${1:-$here/build}"
 mkdir -p "$out/classes"
-javac --release 8 -Xlint:all -cp "$platform/android.jar" -d "$out/classes" "$here"/src/com/hexadecinull/vineos/agent/*.java
+javac --release 8 -Xlint:all -cp "$platform/android.jar" -d "$out/classes" "$here"/src/org/androidvirtualmachine/agent/*.java
 "$tools/d8" --release --min-api 21 --lib "$platform/android.jar" --output "$out" $(find "$out/classes" -name '*.class')
 (cd "$out" && zip -q -FS vine-agent.jar classes.dex)
 echo "Built $out/vine-agent.jar"

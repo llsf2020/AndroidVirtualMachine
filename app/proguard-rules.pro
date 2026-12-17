@@ -7,7 +7,7 @@
 -keepclasseswithmembernames class * {
     native <methods>;
 }
--keep class com.hexadecinull.vineos.native.VineRuntime { *; }
+-keep class org.androidvirtualmachine.native.VineRuntime { *; }
 
 # kotlinx.serialization: keep the generated $serializer companions and the
 # @Serializable model classes they reflect over.
@@ -29,18 +29,18 @@
     public static <1> INSTANCE;
     kotlinx.serialization.KSerializer serializer(...);
 }
--keep,includedescriptorclasses class com.hexadecinull.vineos.data.models.**$$serializer { *; }
--keepclassmembers class com.hexadecinull.vineos.data.models.** {
+-keep,includedescriptorclasses class org.androidvirtualmachine.data.models.**$$serializer { *; }
+-keepclassmembers class org.androidvirtualmachine.data.models.** {
     *** Companion;
 }
--keepclasseswithmembers class com.hexadecinull.vineos.data.models.** {
+-keepclasseswithmembers class org.androidvirtualmachine.data.models.** {
     kotlinx.serialization.KSerializer serializer(...);
 }
 
 # Room entities and DAOs referenced by generated code, and the TypeConverter
 # functions Room calls reflectively.
--keep class com.hexadecinull.vineos.data.models.VMInstance { *; }
--keepclassmembers class com.hexadecinull.vineos.data.repository.VineConverters {
+-keep class org.androidvirtualmachine.data.models.VMInstance { *; }
+-keepclassmembers class org.androidvirtualmachine.data.repository.VineConverters {
     @androidx.room.TypeConverter <methods>;
 }
 
@@ -57,7 +57,7 @@
 
 # Keep enum valueOf/values for Room converters and Compose "when" exhaustiveness
 # checks that reflect on enum classes.
--keepclassmembers enum com.hexadecinull.vineos.data.models.** {
+-keepclassmembers enum org.androidvirtualmachine.data.models.** {
     public static **[] values();
     public static ** valueOf(java.lang.String);
 }

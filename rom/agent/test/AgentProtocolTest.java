@@ -1,6 +1,6 @@
-import com.hexadecinull.vineos.agent.AgentProtocol;
-import com.hexadecinull.vineos.agent.AgentProtocol.Command;
-import com.hexadecinull.vineos.agent.AgentProtocol.Touch;
+import org.androidvirtualmachine.agent.AgentProtocol;
+import org.androidvirtualmachine.agent.AgentProtocol.Command;
+import org.androidvirtualmachine.agent.AgentProtocol.Touch;
 
 import java.nio.charset.StandardCharsets;
 import java.util.Arrays;

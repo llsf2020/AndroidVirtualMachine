@@ -60,7 +60,7 @@
             android:foregroundServiceType="specialUse">
             <property
                 android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE"
-                android:value="Virtual Machine runtime service for Wayondroid guest instances" />
+                android:value="Virtual Machine runtime service for AVM guest instances" />
         </service>
 
         <!-- Required by the Shizuku API for the binder-transfer handshake, harmless if Shizuku/Sui is never installed -->

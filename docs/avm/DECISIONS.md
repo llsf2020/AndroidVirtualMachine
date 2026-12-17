@@ -53,3 +53,24 @@ Newest last. Each entry: date, decision, why, consequences.
 
 - **Decision**: nothing is compiled on developer machines; GitHub Actions
   builds and tests every push.
+
+## D-008 · 2026-12-17 · Minimum host: Android 9 (API 28)
+
+- **Decision**: `minSdk = 28`. Android 10+ is recommended (zero-copy display,
+  GPU acceleration).
+- **Why**: tawcroot needs a seccomp filter (`SECCOMP_RET_TRAP`) and
+  `memfd_create`. Google only made seccomp mandatory from Android 8, and many
+  Android 7 arm64 devices run 3.10/3.18 kernels without it (3.10 also lacks
+  `memfd_create`). tawcroot itself targets API 28+. Supporting Android 7 would
+  need a separate ptrace backend: slower and a large amount of work.
+
+## D-009 · 2026-12-17 · Application id `org.androidvirtualmachine`, name "AVM"
+
+- **Decision**: application id and Kotlin/Java/AIDL packages move from
+  `com.hexadecinull.vineos` to `org.androidvirtualmachine` (debug builds:
+  `.debug` suffix); JNI symbols and the guest agent follow. User-visible
+  name: "AVM".
+- **Kept as is**: internal identifiers such as `Vine*` classes,
+  `Theme.Wayondroid`, `vineos.db`, to keep upstream merges small.
+- Also removed the third-party ROM store host from `NetworkModule`'s
+  (inactive) certificate pinning.
