@@ -23,14 +23,15 @@
 #define DAC_BASE   TAWCROOT_TEST_TMPDIR "/tawcroot-test-dac"
 #define DAC_ROOTFS DAC_BASE "/rootfs"
 
-static void dac_rootfs(void)
+/* cleat's assertions need the test body's context, so this only reports. */
+static bool dac_rootfs(void)
 {
 	rh_rmrf(DAC_BASE);
 	char p[PATH_MAX];
 	snprintf(p, sizeof p, "%s/bin", DAC_ROOTFS);
-	test_true(rh_mkdir_p(p, 0755));
+	if (!rh_mkdir_p(p, 0755)) return false;
 	snprintf(p, sizeof p, "%s/bin/static_dac_check", DAC_ROOTFS);
-	test_true(rh_copy_file(TAWCROOT_STATIC_DAC_CHECK_BIN, p, 0755));
+	return rh_copy_file(TAWCROOT_STATIC_DAC_CHECK_BIN, p, 0755);
 }
 
 static int run_tawcroot(const char *const *argv)
@@ -45,7 +46,7 @@ static int run_tawcroot(const char *const *argv)
 
 test(prod_dac_checks)
 {
-	dac_rootfs();
+	test_true(dac_rootfs());
 	const char *argv[] = {
 		TAWCROOT_PROD_BIN, "-r", DAC_ROOTFS, "--owners", "--dac", "--",
 		"/bin/static_dac_check", "/work", NULL,
@@ -57,7 +58,7 @@ test(prod_dac_checks)
 /* --dac decides from virtual owners; without --owners it is a usage error. */
 test(prod_dac_needs_owners)
 {
-	dac_rootfs();
+	test_true(dac_rootfs());
 	const char *argv[] = {
 		TAWCROOT_PROD_BIN, "-r", DAC_ROOTFS, "--dac", "--",
 		"/bin/static_dac_check", "/work", NULL,
