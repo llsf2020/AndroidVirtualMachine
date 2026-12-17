@@ -74,3 +74,23 @@ Newest last. Each entry: date, decision, why, consequences.
   `Theme.Wayondroid`, `vineos.db`, to keep upstream merges small.
 - Also removed the third-party ROM store host from `NetworkModule`'s
   (inactive) certificate pinning.
+
+## D-010 · 2026-12-17 · Build the ROM on free GitHub-hosted runners
+
+- **Decision**: the AOSP ROM is to be built on free GitHub-hosted runners
+  (public repo: 4 vCPU, 16 GB RAM, no minute limit, 6 h per job), squeezing
+  disk and splitting the build across jobs if needed. Supersedes the
+  "postponed" part of D-004.
+- **Why**: no cost and no infrastructure to own. Rejected: ephemeral cloud
+  self-hosted runners (cost, credentials) and paid larger runners (need a
+  Team/Enterprise organisation).
+- **Risk**: disk. A runner can be made to offer roughly 100 GB by deleting
+  preinstalled tools and pooling the root disk with `/mnt`; an AOSP 13 tree
+  plus `out/` is usually larger. Time: a 4-core cold build exceeds one 6 h
+  job, so `out/` has to be carried between jobs.
+- **Next**: `rom-spike.yml` measures disk, source size and build progress
+  per job on redroid's AOSP 13 (`redroid_arm64_only`). Its numbers decide
+  the pipeline design.
+- **To audit**: redroid's manifest pulls `device_redroid-prebuilts`
+  (prebuilt binaries). Must be rebuilt from source or replaced before
+  anything is shipped (G4).

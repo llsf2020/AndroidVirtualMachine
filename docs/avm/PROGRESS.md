@@ -34,6 +34,14 @@ Update this file in the same commit as the work it describes.
       test device; record device, host Android version, result.
 - [ ] CI check that fails on analytics/telemetry dependencies.
 
+## ROM build feasibility (D-010)
+
+- [x] Spike workflow `rom-spike.yml`: free-runner disk, AOSP 13 + redroid
+      source size, build progress within one job.
+- [ ] Run 1 results.
+- [ ] Design the multi-job pipeline from the numbers.
+- [ ] Audit `device_redroid-prebuilts`.
+
 ## Phase 2 and later
 
 Not started.

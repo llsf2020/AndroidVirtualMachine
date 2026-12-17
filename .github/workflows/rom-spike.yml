@@ -1,0 +1,179 @@
+# Feasibility spike (DECISIONS D-010): can a free GitHub-hosted runner build
+# AOSP? This run measures; it does not publish anything.
+#   1. how much disk a runner can be made to offer
+#   2. how big an AOSP 13 + redroid source tree is
+#   3. how far a build gets inside one job's 6 h limit
+# Manual trigger only: it occupies a runner for up to 6 hours.
+name: rom-spike
+
+on:
+  workflow_dispatch:
+    inputs:
+      aosp_tag:
+        description: AOSP tag (must have a redroid patch set)
+        default: android-13.0.0_r83
+      redroid_branch:
+        description: remote-android/local_manifests branch
+        default: "13.0.0"
+      lunch_target:
+        description: lunch target
+        default: redroid_arm64_only-userdebug
+      build:
+        description: also start the build (false = sync + measure only)
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+env:
+  # Pinned third-party inputs (D-005). The redroid device/vendor repos follow
+  # the redroid-13.0.0 branch through local_manifests; we fork and pin them
+  # before anything built here is shipped.
+  LOCAL_MANIFESTS_SHA: f74d6d16a29a3281d5837b91f03bf40ab50b50f3
+  REDROID_PATCHES_SHA: a5c70c0dd89c12b5027c902ab4182f31d38f3bb7
+  SRC: /aosp/src
+
+jobs:
+  spike:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    steps:
+      - name: Record start time
+        run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - name: Disk before cleanup
+        run: |
+          {
+            echo "## Disk before cleanup"; echo '```'; df -h / /mnt 2>/dev/null; echo '```'
+            echo "CPU: $(nproc), RAM: $(free -g | awk '/Mem:/{print $2}') GB"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Free disk space
+        run: |
+          sudo swapoff -a || true
+          sudo rm -f /mnt/swapfile /swapfile || true
+          sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /usr/local/.ghcup \
+            /opt/hostedtoolcache /usr/local/share/boost /usr/share/swift \
+            /usr/local/share/powershell /usr/local/share/chromium /usr/local/lib/node_modules \
+            /opt/microsoft /opt/google /opt/az /usr/lib/jvm /usr/lib/firefox || true
+          sudo docker system prune -a -f >/dev/null || true
+          sudo apt-get clean
+          df -h / /mnt 2>/dev/null
+
+      - name: Pool root + /mnt into one LVM volume at /aosp
+        run: |
+          set -euo pipefail
+          root_gb=$(( $(df --output=avail -B1G / | tail -1) - 6 ))
+          sudo fallocate -l "${root_gb}G" /pv-root.img
+          pvs="$(sudo losetup --find --show /pv-root.img)"
+          if mountpoint -q /mnt; then
+            mnt_gb=$(( $(df --output=avail -B1G /mnt | tail -1) - 2 ))
+            sudo fallocate -l "${mnt_gb}G" /mnt/pv-mnt.img
+            pvs="$pvs $(sudo losetup --find --show /mnt/pv-mnt.img)"
+          fi
+          sudo pvcreate -q $pvs
+          sudo vgcreate -q build $pvs
+          sudo lvcreate -q -l 100%FREE -n aosp build
+          sudo mkfs.ext4 -q -m 0 -O ^has_journal /dev/build/aosp
+          sudo mkdir -p /aosp
+          sudo mount -o noatime /dev/build/aosp /aosp
+          sudo chown "$(id -u):$(id -g)" /aosp
+          # 16 GB swap: soong/kati analysis alone wants more than the runner's 16 GB RAM
+          sudo fallocate -l 16G /aosp/swapfile && sudo chmod 600 /aosp/swapfile
+          sudo mkswap -q /aosp/swapfile && sudo swapon /aosp/swapfile
+          { echo "## Pooled volume"; echo '```'; df -h /aosp; free -g; echo '```'; } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Install repo + git-lfs
+        run: |
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq repo git-lfs libxml2-utils >/dev/null
+          git config --global user.name "AVM CI"
+          git config --global user.email "ci@androidvirtualmachine.invalid"
+          git config --global color.ui false
+          git lfs install --skip-repo
+
+      - name: Sync AOSP (depth 1) + redroid
+        run: |
+          set -euo pipefail
+          t0=$(date +%s)
+          mkdir -p "$SRC" && cd "$SRC"
+          repo init -q -u https://android.googlesource.com/platform/manifest \
+            --git-lfs --depth=1 -b "${{ inputs.aosp_tag }}"
+          git clone -q https://github.com/remote-android/local_manifests.git .repo/local_manifests \
+            -b "${{ inputs.redroid_branch }}"
+          git -C .repo/local_manifests checkout -q "$LOCAL_MANIFESTS_SHA" || \
+            echo "::warning::local_manifests pin not on branch ${{ inputs.redroid_branch }}; using branch head"
+          repo sync -q -c -j16 --no-tags --no-clone-bundle --optimized-fetch --force-sync --fail-fast
+          echo "SYNC_MIN=$(( ($(date +%s) - t0) / 60 ))" >> "$GITHUB_ENV"
+
+      - name: Apply redroid patches
+        run: |
+          set -euo pipefail
+          git clone -q https://github.com/remote-android/redroid-patches.git /aosp/redroid-patches
+          git -C /aosp/redroid-patches checkout -q "$REDROID_PATCHES_SHA"
+          /aosp/redroid-patches/apply-patch.sh "$SRC" "${{ inputs.aosp_tag }}" | tee /aosp/patch.log
+          if grep -q "ERROR" /aosp/patch.log; then echo "::error::a redroid patch failed to apply"; exit 1; fi
+
+      - name: Measure source, then drop git objects
+        run: |
+          set -euo pipefail
+          cd "$SRC"
+          before=$(du -sh --exclude=.repo . | cut -f1); repo_meta=$(du -sh .repo | cut -f1)
+          # Patched worktrees are all we build from; the object stores are dead weight from here on.
+          rm -rf .repo/project-objects .repo/projects
+          after=$(df -h /aosp | awk 'NR==2{print $3" used, "$4" free"}')
+          {
+            echo "## Source"
+            echo "- sync took ${SYNC_MIN} min"
+            echo "- checkout (without .repo): $before; .repo (git objects): $repo_meta"
+            echo "- /aosp after dropping objects: $after"
+          } | tee -a "$GITHUB_STEP_SUMMARY"
+
+      - name: Build (stops before the job limit)
+        if: inputs.build
+        run: |
+          set -uo pipefail
+          # Leave ~20 min for reporting and cleanup.
+          budget=$(( 338 * 60 - ($(date +%s) - JOB_START) ))
+          echo "build budget: $((budget / 60)) min"
+          cat > /aosp/Dockerfile <<'EOF'
+          FROM ubuntu:22.04
+          ENV DEBIAN_FRONTEND=noninteractive
+          RUN apt-get update -qq && apt-get install -y -qq git-core gnupg flex bison build-essential \
+              zip curl zlib1g-dev libc6-dev-i386 libncurses5 lib32ncurses5-dev x11proto-core-dev \
+              libx11-dev lib32z1-dev libgl1-mesa-dev libxml2-utils xsltproc unzip fontconfig \
+              python3 python-is-python3 rsync bc cpio openssl libssl-dev procps >/dev/null
+          EOF
+          docker build -q -t aosp-builder -f /aosp/Dockerfile /aosp
+          t0=$(date +%s)
+          timeout --signal=INT --kill-after=120 "$budget" docker run --rm \
+            -u "$(id -u):$(id -g)" -e HOME=/tmp -e USER=ci -v /aosp:/aosp -w "$SRC" aosp-builder \
+            bash -c "source build/envsetup.sh && lunch ${{ inputs.lunch_target }} && m" \
+            > /aosp/build.log 2>&1
+          rc=$?
+          echo "BUILD_RC=$rc" >> "$GITHUB_ENV"
+          echo "BUILD_MIN=$(( ($(date +%s) - t0) / 60 ))" >> "$GITHUB_ENV"
+          exit 0
+
+      - name: Report
+        if: always()
+        run: |
+          progress=$(grep -oE '\[ *[0-9]+% [0-9]+/[0-9]+' /aosp/build.log 2>/dev/null | tail -1)
+          {
+            echo "## Build"
+            echo "- exit code: ${BUILD_RC:-not run} (124/130 = stopped by the time budget)"
+            echo "- ran for: ${BUILD_MIN:-0} min"
+            echo "- last progress: ${progress:-none}"
+            echo "## Disk at the end"; echo '```'; df -h /aosp; du -sh "$SRC/out" 2>/dev/null; echo '```'
+            echo "## Last build log lines"; echo '```'; tail -40 /aosp/build.log 2>/dev/null; echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+          tail -40 /aosp/build.log 2>/dev/null || true
+          mkdir -p /tmp/report && cp /aosp/build.log /aosp/patch.log /tmp/report/ 2>/dev/null || true
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        if: always()
+        with:
+          name: rom-spike-logs-${{ github.run_id }}
+          path: /tmp/report/
+          retention-days: 14
