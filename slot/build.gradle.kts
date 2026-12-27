@@ -72,7 +72,7 @@ for (type in listOf("debug", "release")) {
     val output = layout.buildDirectory.dir("generated/slotEngine/$type")
     val stage = tasks.register<Sync>("stage${suffix}Engine") {
         dependsOn(":app:assemble$suffix")
-        from(provider { zipTree(apkDir.asFileTree.matching { include("*.apk") }.singleFile) }) {
+        from(zipTree(apkDir.asFileTree.matching { include("*.apk") }.elements.map { it.single().asFile })) {
             for (abi in listOf("arm64-v8a", "x86_64")) {
                 include("lib/$abi/libvine_*.so", "lib/$abi/libtawcroot.so", "lib/$abi/libbinderd.so")
                 exclude("lib/$abi/libvine_runtime.so")
@@ -82,7 +82,7 @@ for (type in listOf("debug", "release")) {
         }
         into(output)
     }
-    android.sourceSets.getByName(type).jniLibs.srcDir(output)
+    android.sourceSets.getByName(type).jniLibs.srcDir(output.get().asFile)
     tasks.matching { it.name.startsWith("mergeSlot") && it.name.endsWith("${suffix}JniLibFolders") }.configureEach {
         dependsOn(stage)
     }
