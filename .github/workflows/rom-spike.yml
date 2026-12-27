@@ -116,7 +116,7 @@ jobs:
           git config --global color.ui false
           git lfs install --skip-repo
 
-      - name: Sample resources every minute and upload snapshots every five minutes
+      - name: Sample resources and upload progress more often during Soong startup
         uses: ./.github/actions/rom-monitor
 
       - name: Fetch redroid patches
@@ -203,12 +203,27 @@ jobs:
             exit 1
           fi
           echo "build budget: $((budget / 60)) min, jobs: $BUILD_JOBS" | tee -a /aosp/build.log
+          # Ninja -j alone does not reserve resources for the runner.
+          cpu_limit="$(($(nproc) - 1)).5"
+          ram_mb=$(awk '/^MemTotal:/ {print int($2/1024)-2560}' /proc/meminfo)
+          (( ram_mb >= 8192 )) || { echo "::error::Too little RAM for Soong"; exit 1; }
+          export GOMAXPROCS="$BUILD_JOBS"
+          export GOMEMLIMIT="$((ram_mb - 1536))MiB"
+          echo "cpu=$cpu_limit ram=${ram_mb}MiB go=$GOMEMLIMIT" | tee -a /aosp/build.log
+          container="rom-build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+          echo "$container" > "$RUNNER_TEMP/rom-monitor/container"
+          trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
           rc=0
-          timeout --signal=INT --kill-after=120 "$budget" docker run --rm \
+          timeout --signal=INT --kill-after=120 "$budget" docker run --name "$container" \
+            --cpus "$cpu_limit" --memory "${ram_mb}m" --memory-swap "$((ram_mb + 9216))m" \
+            -e GOMAXPROCS -e GOMEMLIMIT \
             -u "$(id -u):$(id -g)" -e HOME=/tmp -e USER=ci -e LUNCH_TARGET -e BUILD_JOBS \
             -v /aosp:/aosp -w "$SRC" aosp-builder \
             bash -c 'source build/envsetup.sh && lunch "$LUNCH_TARGET" && m -j"$BUILD_JOBS"' \
             >> /aosp/build.log 2>&1 || rc=$?
+          docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' \
+            "$container" | tee -a /aosp/build.log || true
+          echo "docker result=$rc" | tee -a /aosp/build.log
           echo "BUILD_RC=$rc" >> "$GITHUB_ENV"
           echo "BUILD_MIN=$(( ($(date +%s) - t0) / 60 ))" >> "$GITHUB_ENV"
           exit "$rc"
