@@ -47,7 +47,11 @@ Update this file in the same commit as the work it describes.
 - [x] Run 2 (50024676266): btrfs volume 109 GB (12 GB swap LV apart).
       Failed before syncing anything: `repo list` shows only checked-out
       projects, so the batch list was empty. Fixed with `repo list -a`.
-- [ ] Run 3: same plan, working batch list.
+- [x] Run 3 (50108774055): runner lost contact after 1h03m. GitHub
+      returned an empty log archive. Last stage and cause unknown.
+- [x] Added minute-by-minute resource samples and five-minute log uploads.
+      Run 52083262157 reached AOSP sync and published the first snapshot.
+- [ ] Review run 52083262157 for disk usage and build progress.
 - [ ] Design the multi-job pipeline from the numbers.
 - [x] Audit `device_redroid-prebuilts` ([AUDIT §2](AUDIT.md)): Mesa, libdrm,
       libva, VNC, encoders, built by redroid; spike-only, replaced by
@@ -82,7 +86,11 @@ Update this file in the same commit as the work it describes.
         `stopEngine`, `openDisplay`); `SlotProcess` wraps them as a
         `Process` so `HelperClient` runs unchanged; CI keeps the two
         `ISlot.aidl` copies identical
-  - [ ] step 3: ROM import, start/stop/display/input end to end
+  - [x] step 3: ROM import, start/stop/display/input wired (device validation pending)
+    - [x] Slot engine packaging and APK content check, ISlot v3 staged
+          import and controller-side ROM writer
+    - [x] Bind verified slots and persist assignment during instance creation
+    - [x] Route engine lifecycle, display and input to the assigned slot
   - [ ] step 4: events, snapshots, app list, shortcuts
   - [ ] step 5: hardware-bridge forwarding
 - [ ] Device profiles (DESIGN §4).

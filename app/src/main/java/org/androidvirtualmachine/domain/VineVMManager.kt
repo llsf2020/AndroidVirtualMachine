@@ -11,7 +11,9 @@ import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -28,10 +30,12 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 import org.androidvirtualmachine.BuildConfig
 import org.androidvirtualmachine.data.models.AbiCompat
 import org.androidvirtualmachine.data.models.GuestResolution
 import org.androidvirtualmachine.data.models.ROMImage
+import org.androidvirtualmachine.data.models.SlotId
 import org.androidvirtualmachine.data.models.VMInstance
 import org.androidvirtualmachine.data.models.VMStatus
 import org.androidvirtualmachine.data.repository.AppPreferences
@@ -45,6 +49,8 @@ import org.androidvirtualmachine.helper.HelperLauncher
 import org.androidvirtualmachine.helper.HelperProtocol
 import org.androidvirtualmachine.helper.HelperReply
 import org.androidvirtualmachine.helper.HelperState
+import org.androidvirtualmachine.helper.SlotBinding
+import org.androidvirtualmachine.helper.SlotProcess
 import org.androidvirtualmachine.helper.SnapshotInfo
 import org.androidvirtualmachine.helper.TouchPoint
 import org.androidvirtualmachine.native.VineRuntime
@@ -99,10 +105,64 @@ class VineVMManager @Inject constructor(
     // System-as-root images (Waydroid, no ramdisk) boot on the rootless engine, the others need root
     fun isRootless(instanceId: String): Boolean = !File(provisioner.instanceDir(instanceId), "ramdisk.img").exists()
 
-    private fun helperFor(instanceId: String): HelperClient = if (isRootless(instanceId)) rootlessHelper else helper
+    private class Session(val binding: SlotBinding, val client: HelperClient, val events: Job)
 
-    // Starts the instance's helper if needed; the failure text or null
-    private suspend fun connectFor(instanceId: String): String? = (helperFor(instanceId).connect() as? HelperState.Failed)?.reason
+    private val slots = ConcurrentHashMap<String, Session>()
+    private val disconnected = HelperClient(scope, requireRoot = false) { throw IOException("Slot not connected") }
+
+    private fun helperFor(instanceId: String): HelperClient = when {
+        SlotId.number(instanceId) != null -> slots[instanceId]?.client ?: disconnected
+        isRootless(instanceId) -> rootlessHelper
+        else -> helper
+    }
+
+    private suspend fun attachSlot(instance: VMInstance, number: Int) {
+        val id = instance.id
+        releaseSlot(id)
+        val binding = SlotBinding.bind(context, number)
+        try {
+            val api = binding.slot
+            check(api.instancePath(id) == instance.storagePath) { "Slot storage has changed" }
+            val client = HelperClient(scope, requireRoot = false) {
+                try {
+                    SlotProcess(api, api.startEngine())
+                } catch (e: Exception) {
+                    throw IOException("Cannot start Slot $number", e)
+                }
+            }
+            val events = scope.launch(start = CoroutineStart.UNDISPATCHED) {
+                client.events.collect { event ->
+                    if (slots[id]?.client === client) {
+                        if (event.name == "helper_exit") {
+                            fail(id, event.fields.firstOrNull() ?: "Slot $number disconnected")
+                        } else if (event.fields.firstOrNull() == id) {
+                            onHelperEvent(event, rootless = true)
+                        }
+                    }
+                }
+            }
+            slots[id] = Session(binding, client, events)
+        } catch (e: Throwable) {
+            binding.close()
+            throw e
+        }
+    }
+
+    private suspend fun releaseSlot(id: String) {
+        val session = slots.remove(id) ?: return
+        session.events.cancel()
+        try {
+            session.client.shutdown()
+        } finally {
+            session.binding.close()
+        }
+    }
+
+    private suspend fun connectFor(instanceId: String): String? {
+        val engine = helperFor(instanceId)
+        if (SlotId.number(instanceId) != null) return if (engine.isReady) null else "Start the slot first"
+        return (engine.connect() as? HelperState.Failed)?.reason
+    }
 
     fun isRomCompatible(rom: ROMImage): Boolean = AbiCompat.romRunMode(rom, hostAbis) != AbiCompat.RunMode.UNAVAILABLE
 
@@ -113,7 +173,14 @@ class VineVMManager @Inject constructor(
 
     fun isActive(instanceId: String): Boolean = flowFor(instanceId).value in ACTIVE
 
-    fun vinefbPath(instance: VMInstance): String = File(instance.storagePath, "shared/vinefb").path
+    fun openDisplay(instance: VMInstance): Long {
+        if (SlotId.number(instance.id) == null) {
+            return VineRuntime.openDisplay(File(instance.storagePath, "shared/vinefb").path)
+        }
+        return runCatching {
+            slots[instance.id]?.binding?.slot?.openDisplay(instance.id)?.use { VineRuntime.openDisplayFd(it.fd) }
+        }.getOrNull() ?: 0L
+    }
 
     // Tries to get root for the helper, which may show the superuser prompt. Returns the failure text or null on success.
     suspend fun checkRoot(): String? = (helper.connect() as? HelperState.Failed)?.reason
@@ -130,12 +197,24 @@ class VineVMManager @Inject constructor(
         if (isRootless(instance.id) && hostAbis.none { it == "arm64-v8a" || it == "x86_64" }) {
             return@withLock fail(instance.id, "The rootless engine needs a 64-bit phone")
         }
+        val number = SlotId.number(instance.id)
+        if (number != null) {
+            try {
+                attachSlot(instance, number)
+            } catch (e: CancellationException) {
+                throw e
+            } catch (e: Exception) {
+                return@withLock fail(instance.id, e.message ?: "Cannot open Slot $number")
+            }
+        }
         val engine = helperFor(instance.id)
         val up = engine.connect()
-        if (up is HelperState.Failed) return@withLock fail(instance.id, up.reason)
+        if (up is HelperState.Failed) {
+            releaseSlot(instance.id)
+            return@withLock fail(instance.id, up.reason)
+        }
 
-        val manifest = provisioner.readManifest(File(instance.storagePath))
-        val needs32 = manifest.isArm32Only && !hostSupports32bit
+        val needs32 = number == null && provisioner.readManifest(File(instance.storagePath)).isArm32Only && !hostSupports32bit
         val (screenW, screenH) = deviceScreenSize()
         val quality = instance.resolution?.let(GuestResolution::fromName) ?: prefs.guestResolution.first()
         val plan = DisplayPlanner.plan(screenW, screenH, prefs.screenFit.first(), quality)
@@ -151,7 +230,7 @@ class VineVMManager @Inject constructor(
             "dpi=${plan.dpi}",
             "refresh=${instance.refreshHz}",
             "network=${if (prefs.guestNetwork.first()) "nat" else "none"}",
-            "graphics=${if (prefs.gpuAcceleration.first()) "gfxstream" else "cpu"}",
+            "graphics=${if (number == null && prefs.gpuAcceleration.first()) "gfxstream" else "cpu"}",
             "qemu32=${if (needs32) 1 else 0}",
             timeoutMs = 120_000,
         )
@@ -167,21 +246,36 @@ class VineVMManager @Inject constructor(
     }
 
     private suspend fun halt(instanceId: String, force: Boolean) {
+        startLocks.getOrPut(instanceId) { Mutex() }.withLock { haltLocked(instanceId, force) }
+    }
+
+    private suspend fun haltLocked(instanceId: String, force: Boolean) {
         pendingLaunch.remove(instanceId)
         val engine = helperFor(instanceId)
         if (engine.isReady) engine.request(if (force) "kill" else "stop", instanceId, timeoutMs = 30_000)
+        releaseSlot(instanceId)
         setStatus(instanceId, VMStatus.STOPPED)
     }
 
     // Stops the guest, then removes its files. Files made by the root helper need the helper to delete them.
-    suspend fun deleteInstanceFiles(instance: VMInstance) {
-        halt(instance.id, force = true)
-        val dir = File(instance.storagePath)
-        if (dir.exists()) dir.deleteRecursively()
-        if (dir.exists() && connectFor(instance.id) == null) helperFor(instance.id).request("rmtree", dir.path, timeoutMs = 120_000)
-        shortcutStore.forgetInstance(instance.id)
-        statusFlows.remove(instance.id)
-        errorFlows.remove(instance.id)
+    suspend fun deleteInstanceFiles(instance: VMInstance) = withContext(Dispatchers.IO) {
+        startLocks.getOrPut(instance.id) { Mutex() }.withLock {
+            haltLocked(instance.id, force = true)
+            val number = SlotId.number(instance.id)
+            if (number != null) {
+                SlotBinding.bind(context, number).use { it.slot.wipe(instance.id) }
+            } else {
+                val dir = File(instance.storagePath)
+                if (dir.exists()) dir.deleteRecursively()
+                if (dir.exists() && connectFor(instance.id) == null) {
+                    helperFor(instance.id).request("rmtree", dir.path, timeoutMs = 120_000)
+                }
+            }
+            shortcutStore.forgetInstance(instance.id)
+            statusFlows.remove(instance.id)
+            errorFlows.remove(instance.id)
+            Unit
+        }
     }
 
     fun pauseInstance(instanceId: String) {
@@ -353,7 +447,7 @@ class VineVMManager @Inject constructor(
             "helper_exit" -> {
                 val reason = f.getOrNull(0).orEmpty()
                 for ((id, flow) in statusFlows) {
-                    if (flow.value in ACTIVE && isRootless(id) == rootless) {
+                    if (flow.value in ACTIVE && SlotId.number(id) == null && isRootless(id) == rootless) {
                         errorFlows.getOrPut(id) { MutableStateFlow(null) }.value = reason
                         setStatus(id, VMStatus.ERROR)
                     }
@@ -383,6 +477,13 @@ class VineVMManager @Inject constructor(
         val flow = flowFor(instanceId)
         if (flow.value == status) return
         flow.value = status
+        if (status !in ACTIVE && slots.containsKey(instanceId)) {
+            scope.launch {
+                startLocks.getOrPut(instanceId) { Mutex() }.withLock {
+                    if (!isActive(instanceId)) releaseSlot(instanceId)
+                }
+            }
+        }
         persistQueue.trySend(instanceId to status)
         refreshService()
     }
@@ -435,12 +536,14 @@ class VineVMManager @Inject constructor(
 
     fun shutdown() {
         scope.launch {
+            for (id in slots.keys.toList()) halt(id, force = false)
             helper.shutdown()
             rootlessHelper.shutdown()
         }
     }
 
     fun cleanup() {
+        for (id in slots.keys.toList()) slots.remove(id)?.binding?.close()
         scope.cancel()
     }
 

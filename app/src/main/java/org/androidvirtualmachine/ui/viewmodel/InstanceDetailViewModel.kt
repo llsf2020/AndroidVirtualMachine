@@ -79,11 +79,16 @@ class InstanceDetailViewModel @Inject constructor(
         }
     }
 
-    fun delete(instance: VMInstance) {
+    fun delete(instance: VMInstance, onDeleted: () -> Unit) {
         viewModelScope.launch {
-            if (instance.status != VMStatus.STOPPED) vmManager.killInstance(instance.id)
-            vmManager.deleteInstanceFiles(instance)
-            instanceRepo.delete(instance)
+            try {
+                vmManager.deleteInstanceFiles(instance)
+                instanceRepo.delete(instance)
+                onDeleted()
+            } catch (e: Exception) {
+                val message = e.message ?: "Could not delete instance"
+                snapshotsFlow.update { it.copy(message = message) }
+            }
         }
     }
 

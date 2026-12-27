@@ -8,6 +8,17 @@
         android:protectionLevel="signature" />
     <uses-permission android:name="org.androidvirtualmachine.permission.SLOT_CONTROL" />
 
+    <queries>
+        <package android:name="org.androidvirtualmachine.slot1" />
+        <package android:name="org.androidvirtualmachine.slot1.debug" />
+        <package android:name="org.androidvirtualmachine.slot2" />
+        <package android:name="org.androidvirtualmachine.slot2.debug" />
+        <package android:name="org.androidvirtualmachine.slot3" />
+        <package android:name="org.androidvirtualmachine.slot3.debug" />
+        <package android:name="org.androidvirtualmachine.slot4" />
+        <package android:name="org.androidvirtualmachine.slot4.debug" />
+    </queries>
+
     <!-- Storage access for ROM images and VM data -->
     <uses-permission android:name="android.permission.READ_EXTERNAL_STORAGE"
         android:maxSdkVersion="32" />

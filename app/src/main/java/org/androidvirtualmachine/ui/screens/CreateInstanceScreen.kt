@@ -50,6 +50,7 @@ fun CreateInstanceScreen(
     val storage by vm.selectedStorageMb.collectAsStateWithLifecycle()
     val cpuCores by vm.selectedCpuCores.collectAsStateWithLifecycle()
     val emoji by vm.selectedEmoji.collectAsStateWithLifecycle()
+    val slot by vm.selectedSlot.collectAsStateWithLifecycle()
     val root by vm.selectedRoot.collectAsStateWithLifecycle()
     val allowRoot by vm.allowRootInstances.collectAsStateWithLifecycle()
     val isFormValid by vm.isFormValid.collectAsStateWithLifecycle()
@@ -152,7 +153,25 @@ fun CreateInstanceScreen(
                 onChange = { vm.selectedCpuCores.value = it },
             )
 
-            if (allowRoot) {
+            Column {
+                Text("Instance isolation", style = MaterialTheme.typography.labelLarge)
+                LazyRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    items(listOf(0) + vm.installedSlots) { number ->
+                        FilterChip(
+                            selected = slot == number,
+                            onClick = { vm.selectedSlot.value = number },
+                            label = { Text(if (number == 0) "Standard" else "Slot $number") },
+                        )
+                    }
+                }
+                Text(
+                    if (slot == 0) "Install a matching Slot APK to isolate a rootless instance."
+                    else "One instance per slot. Rootless ROMs only. GPU acceleration is off.",
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
+
+            if (allowRoot && slot == 0) {
                 Row(
                     Modifier.fillMaxWidth(),
                     horizontalArrangement = Arrangement.SpaceBetween,

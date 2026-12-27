@@ -8,8 +8,13 @@ import android.os.IBinder
 import android.os.ParcelFileDescriptor
 import android.util.Log
 import java.io.File
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
+import java.nio.file.Files
+import java.nio.file.Path
+import java.nio.file.SimpleFileVisitor
+import java.nio.file.attribute.BasicFileAttributes
 import java.util.concurrent.TimeUnit
 
 /**
@@ -23,6 +28,17 @@ import java.util.concurrent.TimeUnit
 class SlotService : Service() {
     private val lock = Any()
     private var engine: Process? = null
+    private var pending: Import? = null
+
+    private inner class Import(val owner: IBinder, val target: File) : IBinder.DeathRecipient {
+        override fun binderDied() {
+            synchronized(lock) {
+                if (pending === this) finishLocked(this, false)
+            }
+        }
+    }
+
+    private val staging: File get() = File(filesDir, "rom-import")
 
     private val instancesDir: File by lazy { File(filesDir, "instances").also { it.mkdirs() } }
 
@@ -35,6 +51,75 @@ class SlotService : Service() {
         override fun slotNumber(): Int {
             enforceCaller()
             return BuildConfig.SLOT_NUMBER
+        }
+
+        override fun beginImport(instanceId: String?, vendor: Boolean, owner: IBinder): Array<ParcelFileDescriptor> {
+            enforceCaller()
+            val id = instanceId?.takeIf { INSTANCE_ID.matches(it) }
+                ?: throw IllegalArgumentException("bad instance id")
+            return synchronized(lock) {
+                check(engine?.isAlive != true && pending == null) { "slot busy" }
+                check(instancesDir.list()?.isEmpty() == true) { "slot occupied" }
+                if (staging.exists()) check(staging.deleteRecursively()) { "cannot clear interrupted import" }
+                check(staging.mkdir()) { "cannot stage ROM" }
+                val request = Import(owner, File(instancesDir, id))
+                val files = mutableListOf<ParcelFileDescriptor>()
+                try {
+                    owner.linkToDeath(request, 0)
+                    pending = request
+                    val names = mutableListOf("manifest.json", "system.img")
+                    if (vendor) names.add("vendor.img")
+                    for (name in names) {
+                        val flags = ParcelFileDescriptor.MODE_CREATE or ParcelFileDescriptor.MODE_WRITE_ONLY
+                        files.add(ParcelFileDescriptor.open(File(staging, name), flags))
+                    }
+                    files.toTypedArray()
+                } catch (e: Exception) {
+                    files.forEach { runCatching { it.close() } }
+                    if (pending === request) finishLocked(request, false)
+                    throw IllegalStateException("cannot open ROM staging files", e)
+                }
+            }
+        }
+
+        override fun finishImport(owner: IBinder, commit: Boolean) {
+            enforceCaller()
+            synchronized(lock) {
+                val request = checkNotNull(pending) { "no import" }
+                check(request.owner == owner) { "wrong import owner" }
+                finishLocked(request, commit)
+            }
+        }
+
+        override fun instancePath(instanceId: String): String {
+            enforceCaller()
+            require(INSTANCE_ID.matches(instanceId))
+            return File(instancesDir, instanceId).path
+        }
+
+        override fun wipe(instanceId: String) {
+            val target = File(instancePath(instanceId))
+            synchronized(lock) {
+                check(pending == null && engine?.isAlive != true) { "Stop the slot before deleting it" }
+                if (!target.exists()) return
+                // Guest rootfs trees contain symlinks. Never follow them during deletion.
+                try {
+                    Files.walkFileTree(target.toPath(), object : SimpleFileVisitor<Path>() {
+                        override fun visitFile(file: Path, attrs: BasicFileAttributes): java.nio.file.FileVisitResult {
+                            Files.delete(file)
+                            return java.nio.file.FileVisitResult.CONTINUE
+                        }
+
+                        override fun postVisitDirectory(dir: Path, exc: IOException?): java.nio.file.FileVisitResult {
+                            if (exc != null) throw exc
+                            Files.delete(dir)
+                            return java.nio.file.FileVisitResult.CONTINUE
+                        }
+                    })
+                } catch (e: IOException) {
+                    throw IllegalStateException("Could not delete the slot files", e)
+                }
+            }
         }
 
         override fun startEngine(): Array<ParcelFileDescriptor> {
@@ -72,11 +157,25 @@ class SlotService : Service() {
     override fun onBind(intent: Intent?): IBinder = binder
 
     override fun onDestroy() {
-        synchronized(lock) { engine }?.destroy()
+        synchronized(lock) {
+            pending?.let { finishLocked(it, false) }
+            engine?.destroy()
+        }
         super.onDestroy()
     }
 
+    private fun finishLocked(request: Import, commit: Boolean) {
+        pending = null
+        request.owner.unlinkToDeath(request, 0)
+        if (!commit) {
+            staging.deleteRecursively()
+            return
+        }
+        check(!request.target.exists() && staging.renameTo(request.target)) { "cannot publish ROM" }
+    }
+
     private fun startEngineLocked(): Array<ParcelFileDescriptor> {
+        check(pending == null) { "ROM import in progress" }
         check(engine?.isAlive != true) { "engine already running" }
         val helper = File(applicationInfo.nativeLibraryDir, HELPER_LIB)
         check(helper.isFile) { "$HELPER_LIB is not packaged in this slot" }
@@ -128,7 +227,7 @@ class SlotService : Service() {
     }
 
     companion object {
-        const val PROTOCOL_VERSION = 2
+        const val PROTOCOL_VERSION = 3
         private const val TAG = "AvmSlot"
         private const val HELPER_LIB = "libvine_helper.so"
         private const val NEVER_STARTED = -1
@@ -136,7 +235,7 @@ class SlotService : Service() {
         private const val PUMP_BUFFER = 64 * 1024
 
         /** Same shape the app gives instance ids; nothing that can climb out of instances/. */
-        private val INSTANCE_ID = Regex("^[A-Za-z0-9_-]{1,64}$")
+        private val INSTANCE_ID = Regex("s${BuildConfig.SLOT_NUMBER}_[0-9a-f]{32}")
 
         /** The app that controls slots: debug slots pair with the debug app. */
         val CONTROLLER_PACKAGE: String =

@@ -62,3 +62,28 @@ ktlint {
     outputToConsole.set(true)
     ignoreFailures.set(false)
 }
+
+// Reuse the controller's packaged engine for every flavor, including standalone slot builds.
+// Only the two 64-bit ABIs have tawcroot. Executables must be extracted to nativeLibraryDir.
+android.packaging.jniLibs.useLegacyPackaging = true
+for (type in listOf("debug", "release")) {
+    val suffix = type.replaceFirstChar { it.uppercase() }
+    val apkDir = rootProject.layout.projectDirectory.dir("app/build/outputs/apk/$type")
+    val output = layout.buildDirectory.dir("generated/slotEngine/$type")
+    val stage = tasks.register<Sync>("stage${suffix}Engine") {
+        dependsOn(":app:assemble$suffix")
+        from(provider { zipTree(apkDir.asFileTree.matching { include("*.apk") }.singleFile) }) {
+            for (abi in listOf("arm64-v8a", "x86_64")) {
+                include("lib/$abi/libvine_*.so", "lib/$abi/libtawcroot.so", "lib/$abi/libbinderd.so")
+                exclude("lib/$abi/libvine_runtime.so")
+            }
+            eachFile { relativePath = RelativePath(true, *relativePath.segments.drop(1).toTypedArray()) }
+            includeEmptyDirs = false
+        }
+        into(output)
+    }
+    android.sourceSets.getByName(type).jniLibs.srcDir(output)
+    tasks.matching { it.name.startsWith("mergeSlot") && it.name.endsWith("${suffix}JniLibFolders") }.configureEach {
+        dependsOn(stage)
+    }
+}

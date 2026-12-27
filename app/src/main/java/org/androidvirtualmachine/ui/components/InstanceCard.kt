@@ -21,6 +21,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import org.androidvirtualmachine.data.models.SlotId
 import org.androidvirtualmachine.data.models.VMInstance
 import org.androidvirtualmachine.data.models.VMStatus
 import org.androidvirtualmachine.ui.theme.*
@@ -93,7 +94,7 @@ fun InstanceCard(
                     maxLines = 1,
                 )
                 Text(
-                    text = instance.androidVersionDisplay,
+                    text = instance.androidVersionDisplay + (SlotId.number(instance.id)?.let { " · Slot $it" } ?: ""),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                 )

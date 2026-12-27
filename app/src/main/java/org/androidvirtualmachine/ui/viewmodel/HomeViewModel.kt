@@ -52,11 +52,13 @@ class HomeViewModel @Inject constructor(private val instanceRepo: InstanceReposi
 
     fun deleteInstance(instance: VMInstance) {
         viewModelScope.launch {
-            if (instance.status != VMStatus.STOPPED) {
-                vmManager.killInstance(instance.id)
+            try {
+                vmManager.deleteInstanceFiles(instance)
+                instanceRepo.delete(instance)
+            } catch (e: Exception) {
+                val message = e.message ?: "Could not delete instance"
+                errorFlow.value = message
             }
-            vmManager.deleteInstanceFiles(instance)
-            instanceRepo.delete(instance)
         }
     }
 

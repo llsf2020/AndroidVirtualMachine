@@ -105,10 +105,14 @@ class VMDisplayViewModel @Inject constructor(
     }
 
     private fun openDisplay(found: VMInstance) {
-        val handle = VineRuntime.openDisplay(vmManager.vinefbPath(found))
+        val handle = vmManager.openDisplay(found)
         if (handle == 0L) return
         VineRuntime.setDisplayFrameRate(handle, found.refreshHz)
         synchronized(lock) {
+            if (instance !== found || displayHandle != 0L) {
+                VineRuntime.closeDisplay(handle)
+                return
+            }
             displayHandle = handle
             surface?.let {
                 VineRuntime.attachSurface(handle, it)

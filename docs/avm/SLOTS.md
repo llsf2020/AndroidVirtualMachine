@@ -1,6 +1,6 @@
 # Slot APKs: hard isolation between instances (D-011)
 
-Status: design. Nothing here is implemented yet.
+Status: steps 1–3 implemented. Device boot and interaction tests are pending.
 
 ## 1. Problem
 
@@ -33,7 +33,10 @@ package whose only job is to run one instance's engine under its own uid.
 
 - One slot hosts **one instance** at a time; its data stays in the slot's
   private dir for the instance's lifetime. Assignment instance ↔ slot is
-  fixed at creation and stored in AVM's Room database.
+  fixed at creation and encoded in the Room primary key as `sN_` followed
+  by 32 hexadecimal UUID digits. Standard instances keep their UUIDs.
+  The slot returns the private path for its helper. AVM only opens the
+  framebuffer via Binder and requests deletion through the same service.
 - Instances without a slot keep running in-process (today's model, soft
   isolation only). The UI marks which instances are isolated.
 
@@ -47,7 +50,7 @@ package whose only job is to run one instance's engine under its own uid.
   `FOREGROUND_SERVICE_SPECIAL_USE` and `POST_NOTIFICATIONS`. Camera,
   location etc. stay in AVM and are forwarded.
 - Engine binaries: the slot ships its own copy of `libtawcroot.so`,
-  `libbinderd.so`, `libvine_helper.so` (and GPU libs). Executing another
+  `libbinderd.so`, `libvine_helper.so` and the other rootless tools. Executing another
   package's native libs is not something to rely on across vendors and
   SELinux policies. Cost: ~APK size × N; the slot module reuses the app's
   native build outputs, so there is one source of truth.
@@ -63,9 +66,9 @@ AVM's uid (from `PackageManager`).
 |---|---|
 | `helperCommand(String line): String` | Pass-through of today's helper protocol (`helper/HelperProtocol.kt`): start, stop, pause, list apps, snapshots, … |
 | `events(ISlotEvents cb)` | Helper events (boot progress, state changes) pushed back to AVM |
-| `openDisplay(): ParcelFileDescriptor` | The instance's `vinefb` opened read-only by the slot; AVM mmaps the fd instead of opening a path |
+| `openDisplay(): ParcelFileDescriptor` | The instance's `vinefb` opened read-write by the slot; AVM mmaps the fd instead of opening a path |
 | `input(byte[] packed)` | Touch / key / text, batched (today's `sendTouch`/`sendKey`/`sendText`) |
-| `importRom(ParcelFileDescriptor vrom)` | AVM streams a ROM image it holds; the slot extracts it into its own instance dir |
+| `beginImport` / `finishImport` | AVM writes the images to slot-owned staging files and commits the instance |
 | `hardware(String kind, byte[] data)` | Hardware-bridge samples (sensors, location, camera frames later) forwarded into the guest |
 | `wipe()` | Delete the instance's data in the slot |
 
@@ -74,9 +77,16 @@ version passes the existing shared-memory framebuffer as an fd. Until the
 GPU server's socket is passed as well, slot instances run with GPU
 acceleration off (the presenter finds its socket by the vinefb path).
 
-As built (ISlot v2): `startEngine()` returns the engine's stdin, stdout and
+Since ISlot v2, `startEngine()` returns the engine's stdin, stdout and
 stderr as pipe ends; the app wraps them in `SlotProcess`, a `Process`, so
 the existing `HelperClient` and helper protocol run over them unchanged.
+
+ISlot v3 adds `beginImport` and `finishImport`. The app opens the ROM once
+and writes the manifest, system and optional vendor image to slot-owned
+descriptors. The app checks supplied SHA-256 digests before commit. The
+slot renames its staging directory into place on commit and discards it
+on abort or controller death. A running engine or occupied slot rejects
+new imports. Only rootless ROMs are supported in slots.
 
 ## 5. What stays the same
 

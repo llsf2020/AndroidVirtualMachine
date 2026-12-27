@@ -189,9 +189,8 @@ fun InstanceDetailScreen(
             text = { Text("This removes the instance and its storage. This can't be undone.") },
             confirmButton = {
                 TextButton(onClick = {
-                    vm.delete(dialogInstance)
+                    vm.delete(dialogInstance, onDeleted)
                     showDeleteConfirm = false
-                    onDeleted()
                 }) { Text("Delete", color = MaterialTheme.colorScheme.error) }
             },
             dismissButton = {

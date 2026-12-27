@@ -32,5 +32,13 @@ interface ISlot {
     // guest has not made one yet. AVM maps it (VineRuntime.openDisplayFd).
     ParcelFileDescriptor openDisplay(String instanceId);
 
+    // v3. AVM streams verified rootless payloads into the returned descriptors
+    // (manifest, system, optional vendor). Only publish after all writes finish.
+    ParcelFileDescriptor[] beginImport(String instanceId, boolean vendor, IBinder owner);
+    void finishImport(IBinder owner, boolean commit);
+
+    String instancePath(String instanceId);
+    void wipe(String instanceId);
+
     const int ENGINE_RUNNING = -1000;
 }
