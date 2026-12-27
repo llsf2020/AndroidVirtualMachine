@@ -165,8 +165,11 @@ fun CreateInstanceScreen(
                     }
                 }
                 Text(
-                    if (slot == 0) "Install a matching Slot APK to isolate a rootless instance."
-                    else "One instance per slot. Rootless ROMs only. GPU acceleration is off.",
+                    if (slot == 0) {
+                        "Install a matching Slot APK to isolate a rootless instance."
+                    } else {
+                        "One instance per slot. Rootless ROMs only. GPU acceleration is off."
+                    },
                     style = MaterialTheme.typography.bodySmall,
                 )
             }

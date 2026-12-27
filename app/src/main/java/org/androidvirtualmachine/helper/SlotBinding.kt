@@ -16,7 +16,9 @@ import org.androidvirtualmachine.BuildConfig
 import org.androidvirtualmachine.data.models.SlotId
 import org.androidvirtualmachine.slot.ISlot
 
-class SlotBinding private constructor(private val context: Context, private val number: Int) : ServiceConnection, Closeable {
+class SlotBinding private constructor(private val context: Context, private val number: Int) :
+    ServiceConnection,
+    Closeable {
     private val ready = CompletableDeferred<ISlot>()
     val slot: ISlot get() = checkNotNull(remote) { "Slot $number disconnected" }
 
@@ -51,8 +53,10 @@ class SlotBinding private constructor(private val context: Context, private val 
             return context.packageManager.checkSignatures(context.packageName, pkg) == PackageManager.SIGNATURE_MATCH
         }
 
-        private fun packageName(number: Int): String =
-            "org.androidvirtualmachine.slot$number" + if (BuildConfig.DEBUG) ".debug" else ""
+        private fun packageName(number: Int): String {
+            val suffix = if (BuildConfig.DEBUG) ".debug" else ""
+            return "org.androidvirtualmachine.slot$number$suffix"
+        }
 
         suspend fun bind(context: Context, number: Int): SlotBinding {
             check(installed(context, number)) { "Install the matching signed Slot $number APK first" }
