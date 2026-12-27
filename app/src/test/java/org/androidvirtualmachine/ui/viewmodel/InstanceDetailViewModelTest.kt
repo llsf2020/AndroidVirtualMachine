@@ -3,6 +3,7 @@ package org.androidvirtualmachine.ui.viewmodel
 import com.google.common.truth.Truth.assertThat
 import io.mockk.coEvery
 import io.mockk.coVerify
+import io.mockk.coVerifyOrder
 import io.mockk.every
 import io.mockk.mockk
 import kotlinx.coroutines.Dispatchers
@@ -89,17 +90,34 @@ class InstanceDetailViewModelTest {
     @Test
     fun `delete on a stopped instance does not force-kill first`() = runTest(testDispatcher) {
         val instance = buildInstance("del-id", status = VMStatus.STOPPED)
-        viewModel.delete(instance)
+        var deleted = false
+        viewModel.delete(instance) { deleted = true }
+        assertThat(deleted).isTrue()
         coVerify(exactly = 0) { vmManager.killInstance(any()) }
         coVerify { instanceRepo.delete(instance) }
     }
 
     @Test
-    fun `delete on a running instance kills it first`() = runTest(testDispatcher) {
+    fun `running instance cleanup completes before row deletion`() = runTest(testDispatcher) {
         val instance = buildInstance("del-running-id", status = VMStatus.RUNNING)
-        viewModel.delete(instance)
-        coVerify { vmManager.killInstance("del-running-id") }
-        coVerify { instanceRepo.delete(instance) }
+        var deleted = false
+        viewModel.delete(instance) { deleted = true }
+        assertThat(deleted).isTrue()
+        coVerifyOrder {
+            vmManager.deleteInstanceFiles(instance)
+            instanceRepo.delete(instance)
+        }
+    }
+
+    @Test
+    fun `failed cleanup keeps the detail screen open`() = runTest(testDispatcher) {
+        val instance = buildInstance("unavailable")
+        coEvery { vmManager.deleteInstanceFiles(instance) } throws IllegalStateException("Slot unavailable")
+        var deleted = false
+        viewModel.delete(instance) { deleted = true }
+        assertThat(deleted).isFalse()
+        assertThat(viewModel.snapshots.value.message).isEqualTo("Slot unavailable")
+        coVerify(exactly = 0) { instanceRepo.delete(instance) }
     }
 
     @Test
