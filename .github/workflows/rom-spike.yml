@@ -95,8 +95,9 @@ jobs:
           sudo pvcreate -q $pvs
           sudo vgcreate -q build $pvs
           # Swap on its own LV (a swapfile on btrfs must be nocow and uncompressed).
-          sudo lvcreate -q -L 12G -n swap build
+          sudo lvcreate -q -L 20G -n swap build
           sudo mkswap -q /dev/build/swap && sudo swapon /dev/build/swap
+          sudo sysctl -w vm.swappiness=100
           sudo lvcreate -q -l 100%FREE -n aosp build
           # Source and build intermediates compress roughly 2-3x with zstd.
           sudo mkfs.btrfs -q -f -m single -d single /dev/build/aosp
@@ -208,14 +209,28 @@ jobs:
           ram_mb=$(awk '/^MemTotal:/ {print int($2/1024)-2560}' /proc/meminfo)
           (( ram_mb >= 8192 )) || { echo "::error::Too little RAM for Soong"; exit 1; }
           export GOMAXPROCS="$BUILD_JOBS"
-          export GOMEMLIMIT="$((ram_mb - 1536))MiB"
-          echo "cpu=$cpu_limit ram=${ram_mb}MiB go=$GOMEMLIMIT" | tee -a /aosp/build.log
+          export GOMEMLIMIT="$((ram_mb - 2048))MiB"
+          # Blueprint deliberately starts the builder with env -i. Set the
+          # GC target there too, including on Go versions before GOMEMLIMIT.
+          python3 - <<'PY' | tee -a /aosp/build.log
+          import os
+          from pathlib import Path
+          source = Path(os.environ["SRC"]) / "build/blueprint/bootstrap/bootstrap.go"
+          text = source.read_text()
+          old = 'env -i $env "$$BUILDER"'
+          if text.count(old) != 1:
+              raise SystemExit("Unexpected Blueprint launcher, check the pinned AOSP revision")
+          settings = "GOGC=20 GOMAXPROCS={GOMAXPROCS} GOMEMLIMIT={GOMEMLIMIT}".format(**os.environ)
+          source.write_text(text.replace(old, 'env -i $env ' + settings + ' "$$BUILDER"'))
+          print("Soong launcher:", settings)
+          PY
+          echo "cpu=$cpu_limit ram=${ram_mb}MiB" | tee -a /aosp/build.log
           container="rom-build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           echo "$container" > "$RUNNER_TEMP/rom-monitor/container"
           trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
           rc=0
           timeout --signal=INT --kill-after=120 "$budget" docker run --name "$container" \
-            --cpus "$cpu_limit" --memory "${ram_mb}m" --memory-swap "$((ram_mb + 9216))m" \
+            --cpus "$cpu_limit" --memory "${ram_mb}m" --memory-swap "$((ram_mb + 18432))m" \
             -e GOMAXPROCS -e GOMEMLIMIT \
             -u "$(id -u):$(id -g)" -e HOME=/tmp -e USER=ci -e LUNCH_TARGET -e BUILD_JOBS \
             -v /aosp:/aosp -w "$SRC" aosp-builder \
