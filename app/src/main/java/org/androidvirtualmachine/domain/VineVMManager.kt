@@ -379,8 +379,8 @@ class VineVMManager @Inject constructor(
 
     // A stopped slot has no active pipe. Bind its own helper temporarily, without
     // booting a guest, and serialize disk operations with start/stop/delete.
-    private suspend fun slotStorage(instance: VMInstance, command: String, vararg args: String): HelperReply =
-        withContext(Dispatchers.IO) {
+    private suspend fun slotStorage(instance: VMInstance, command: String, vararg args: String): HelperReply {
+        return withContext(Dispatchers.IO) {
             val id = instance.id
             val number = requireNotNull(SlotId.number(id))
             startLocks.getOrPut(id) { Mutex() }.withLock {
@@ -405,6 +405,7 @@ class VineVMManager @Inject constructor(
                 }
             }
         }
+    }
 
     suspend fun listSnapshots(instance: VMInstance): List<SnapshotInfo> {
         if (SlotId.number(instance.id) != null) {
