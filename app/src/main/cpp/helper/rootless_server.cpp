@@ -1,4 +1,5 @@
 #include "rootless_server.h"
+#include "../rootless/rootless_snapshot.h"
 #include "../diagnostics/host_probe.h"
 #include "../display/wayland/input_lines.h"
 #include "../utils/vine_utils.h"
@@ -149,6 +150,19 @@ void RootlessServer::dispatch(const std::string& id, const std::string& cmd, con
         cmd_launch(id, args);
     } else if (cmd == "icon") {
         reply(id, false, "no icons from rootless guests yet");
+    } else if (cmd == "slot_snapshot" || cmd == "slot_restore" || cmd == "slot_delete_snapshot" || cmd == "slot_snapshots") {
+        const bool list = cmd == "slot_snapshots";
+        if (args.size() != (list ? 1u : 2u) || !valid_name(args[0], 64) || (!list && !valid_name(args[1], 48)))
+            return reply(id, false, "Invalid instance or snapshot name");
+        const auto path = options_.base_dir + "/" + args[0];
+        if (!path_allowed(path)) return reply(id, false, "Invalid slot path");
+        if (!list) {
+            for (const auto& entry : instances_)
+                if (entry.second->active()) return reply(id, false, "Stop the slot before changing snapshots");
+        }
+        std::string result;
+        const bool ok = rootless::snapshot_command(path, cmd.substr(5), list ? "" : args[1], result);
+        reply(id, ok, result);
     } else if (cmd == "snapshot" || cmd == "restore" || cmd == "delete_snapshot") {
         reply(id, false, "Snapshots are not available for rootless instances yet");
     } else if (cmd == "snapshots") {

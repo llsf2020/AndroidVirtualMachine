@@ -43,6 +43,7 @@ import androidx.compose.ui.unit.dp
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import coil.compose.AsyncImage
+import org.androidvirtualmachine.data.models.SlotId
 import org.androidvirtualmachine.data.models.VMInstance
 import org.androidvirtualmachine.data.models.VMStatus
 import org.androidvirtualmachine.helper.GuestApp
@@ -118,7 +119,10 @@ private fun InstancePicker(instances: List<VMInstance>, onPick: (VMInstance) -> 
         items(instances, key = { it.id }) { instance ->
             ListItem(
                 headlineContent = { Text(instance.name) },
-                supportingContent = { Text(instance.androidVersionDisplay) },
+                supportingContent = {
+                    val slot = SlotId.number(instance.id)
+                    Text(instance.androidVersionDisplay + (slot?.let { " · Slot $it" } ?: ""))
+                },
                 leadingContent = { Text(instance.iconEmoji, style = MaterialTheme.typography.titleLarge) },
                 trailingContent = { Icon(Icons.Outlined.KeyboardArrowRight, contentDescription = null) },
                 modifier = Modifier.clickable { onPick(instance) },
@@ -137,6 +141,7 @@ private fun AppPicker(state: AppShortcutsUiState, onQuery: (String) -> Unit, onS
             Column(Modifier.fillMaxWidth().padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
                 Text(
                     when {
+                        state.status == VMStatus.PAUSED -> "Resume this instance to refresh its apps."
                         starting -> "Starting the instance. Its apps will show up here once it has booted."
                         state.apps.isEmpty() -> "Start this instance once so its installed apps can be listed."
                         else -> "This instance is stopped, so this is the list from last time. A shortcut starts it automatically."
@@ -146,7 +151,7 @@ private fun AppPicker(state: AppShortcutsUiState, onQuery: (String) -> Unit, onS
                 )
                 if (!starting) {
                     Button(onClick = onStart) {
-                        Text(if (state.apps.isEmpty()) "Start instance" else "Start to refresh the list")
+                        Text(if (state.status == VMStatus.PAUSED) "Resume instance" else "Start instance")
                     }
                 }
             }

@@ -16,6 +16,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.channels.Channel
@@ -136,7 +137,7 @@ class VineVMManager @Inject constructor(
                         if (event.name == "helper_exit") {
                             fail(id, event.fields.firstOrNull() ?: "Slot $number disconnected")
                         } else if (event.fields.firstOrNull() == id) {
-                            onHelperEvent(event, rootless = true)
+                            onHelperEvent(event, rootless = true, slotId = id)
                         }
                     }
                 }
@@ -288,7 +289,10 @@ class VineVMManager @Inject constructor(
     fun resumeInstance(instanceId: String) {
         scope.launch {
             val r = helperFor(instanceId).request("resume", instanceId)
-            if (r.ok) setStatus(instanceId, VMStatus.RUNNING)
+            if (r.ok) {
+                setStatus(instanceId, VMStatus.RUNNING)
+                drainLaunch(instanceId)
+            }
         }
     }
 
@@ -321,9 +325,17 @@ class VineVMManager @Inject constructor(
     }
 
     suspend fun listApps(instanceId: String): Result<List<GuestApp>> {
+        val slot = SlotId.number(instanceId)
+        if (slot != null && flowFor(instanceId).value != VMStatus.RUNNING) {
+            return Result.failure(IOException("Start Slot $slot before refreshing apps"))
+        }
         val failure = connectFor(instanceId)
         if (failure != null) return Result.failure(IOException(failure))
-        val reply = helperFor(instanceId).request("apps", instanceId, timeoutMs = 60_000)
+        val source = helperFor(instanceId)
+        val reply = source.request("apps", instanceId, timeoutMs = 60_000)
+        if (slot != null && (source !== helperFor(instanceId) || !source.isReady)) {
+            return Result.failure(IOException("Slot $slot stopped during refresh"))
+        }
         if (!reply.ok) return Result.failure(IOException(reply.payload))
         val apps = HelperProtocol.parseApps(reply.payload)
         shortcutStore.saveApps(instanceId, apps)
@@ -341,21 +353,65 @@ class VineVMManager @Inject constructor(
     // Opens an app now when the instance is up, otherwise as soon as it has booted
     fun launchAppWhenReady(instanceId: String, packageName: String) {
         if (!HelperProtocol.isValidPackageName(packageName)) return
-        if (flowFor(instanceId).value == VMStatus.RUNNING) {
-            scope.launch { launchWithRetry(instanceId, packageName) }
-        } else {
-            pendingLaunch[instanceId] = packageName
+        // Queue first so a concurrent RUNNING event cannot lose the tap.
+        pendingLaunch[instanceId] = packageName
+        when (flowFor(instanceId).value) {
+            VMStatus.RUNNING -> drainLaunch(instanceId)
+            VMStatus.PAUSED -> resumeInstance(instanceId)
+            else -> Unit
         }
     }
 
-    private suspend fun launchWithRetry(instanceId: String, packageName: String) {
-        repeat(LAUNCH_ATTEMPTS) {
-            if (helperFor(instanceId).request("launch", instanceId, packageName, timeoutMs = 20_000).ok) return
-            delay(LAUNCH_RETRY_MS)
+    private fun drainLaunch(instanceId: String) {
+        val pkg = pendingLaunch.remove(instanceId) ?: return
+        val engine = helperFor(instanceId)
+        scope.launch {
+            repeat(LAUNCH_ATTEMPTS) {
+                if (engine !== helperFor(instanceId) || flowFor(instanceId).value != VMStatus.RUNNING) return@launch
+                if (engine.request("launch", instanceId, pkg, timeoutMs = 20_000).ok) return@launch
+                delay(LAUNCH_RETRY_MS)
+            }
+            if (engine === helperFor(instanceId) && isActive(instanceId)) {
+                errorFlows.getOrPut(instanceId) { MutableStateFlow(null) }.value = "Could not open $pkg"
+            }
         }
     }
+
+    // A stopped slot has no active pipe. Bind its own helper temporarily, without
+    // booting a guest, and serialize disk operations with start/stop/delete.
+    private suspend fun slotStorage(instance: VMInstance, command: String, vararg args: String): HelperReply =
+        withContext(Dispatchers.IO) {
+            val id = instance.id
+            val number = requireNotNull(SlotId.number(id))
+            startLocks.getOrPut(id) { Mutex() }.withLock {
+                val live = isActive(id)
+                if (live && command != "snapshots") return@withLock HelperReply(false, "Stop Slot $number first")
+                try {
+                    if (!live) attachSlot(instance, number)
+                    val engine = helperFor(id)
+                    if (!live) {
+                        val state = engine.connect()
+                        if (state is HelperState.Failed) return@withLock HelperReply(false, state.reason)
+                    }
+                    val reply = engine.request("slot_$command", id, *args, timeoutMs = 30 * 60_000L)
+                    if (reply.ok && command == "restore") shortcutStore.clearCache(id)
+                    reply
+                } catch (e: CancellationException) {
+                    throw e
+                } catch (e: Exception) {
+                    HelperReply(false, e.message ?: "Cannot access Slot $number")
+                } finally {
+                    if (!live) withContext(NonCancellable) { releaseSlot(id) }
+                }
+            }
+        }
 
     suspend fun listSnapshots(instance: VMInstance): List<SnapshotInfo> {
+        if (SlotId.number(instance.id) != null) {
+            val reply = slotStorage(instance, "snapshots")
+            if (!reply.ok) throw IOException(reply.payload)
+            return HelperProtocol.parseSnapshots(reply.payload)
+        }
         val engine = helperFor(instance.id)
         if (engine.isReady) {
             val reply = engine.request("snapshots", instance.storagePath)
@@ -372,12 +428,21 @@ class VineVMManager @Inject constructor(
     suspend fun restoreSnapshot(instance: VMInstance, name: String): HelperReply = snapshotCall("restore", instance, name)
 
     suspend fun deleteSnapshot(instance: VMInstance, name: String): HelperReply {
+        if (SlotId.number(instance.id) != null) return slotStorage(instance, "delete_snapshot", name)
         val failure = connectFor(instance.id)
         if (failure != null) return HelperReply(false, failure)
         return helperFor(instance.id).request("delete_snapshot", instance.storagePath, name)
     }
 
     private suspend fun snapshotCall(command: String, instance: VMInstance, name: String): HelperReply {
+        if (SlotId.number(instance.id) != null) {
+            if (isActive(instance.id)) return HelperReply(false, "Stop the slot first")
+            scope.launch {
+                val result = slotStorage(instance, command, name)
+                snapshotEventFlow.emit(SnapshotEvent(command, instance.id, name, result.ok, result.payload))
+            }
+            return HelperReply(true, "queued")
+        }
         val failure = connectFor(instance.id)
         if (failure != null) return HelperReply(false, failure)
         return helperFor(instance.id).request(command, instance.id, instance.storagePath, name, timeoutMs = 30_000)
@@ -416,7 +481,8 @@ class VineVMManager @Inject constructor(
         return sb.toString()
     }
 
-    private fun onHelperEvent(event: HelperEvent, rootless: Boolean) {
+    private fun onHelperEvent(event: HelperEvent, rootless: Boolean, slotId: String? = null) {
+        if (!HelperProtocol.acceptsEvent(event, slotId)) return
         val f = event.fields
         when (event.name) {
             "state" -> {
@@ -428,7 +494,7 @@ class VineVMManager @Inject constructor(
                 }
                 setStatus(id, status)
                 when (status) {
-                    VMStatus.RUNNING -> pendingLaunch.remove(id)?.let { pkg -> scope.launch { launchWithRetry(id, pkg) } }
+                    VMStatus.RUNNING -> drainLaunch(id)
                     VMStatus.STOPPED, VMStatus.ERROR -> pendingLaunch.remove(id)
                     else -> Unit
                 }
@@ -469,6 +535,7 @@ class VineVMManager @Inject constructor(
     }
 
     private fun fail(instanceId: String, reason: String) {
+        pendingLaunch.remove(instanceId)
         errorFlows.getOrPut(instanceId) { MutableStateFlow(null) }.value = reason
         setStatus(instanceId, VMStatus.ERROR)
     }

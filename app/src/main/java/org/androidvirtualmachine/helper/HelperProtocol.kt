@@ -1,6 +1,7 @@
 package org.androidvirtualmachine.helper
 
 import java.util.Base64
+import org.androidvirtualmachine.data.models.SlotId
 
 data class HelperReply(val ok: Boolean, val payload: String)
 
@@ -23,6 +24,13 @@ object HelperProtocol {
     private const val MAX_ICON_BYTES = 512 * 1024
     private val packagePattern = Regex("^[A-Za-z0-9_.]+$")
     private val pngMagic = byteArrayOf(0x89.toByte(), 0x50, 0x4E, 0x47)
+
+    // A slot can only publish events for itself. Shared engines never own slot IDs.
+    fun acceptsEvent(event: HelperEvent, slotId: String?): Boolean {
+        if (event.name == "helper_exit") return slotId == null
+        val id = event.fields.firstOrNull() ?: return false
+        return if (slotId != null) id == slotId else SlotId.number(id) == null
+    }
 
     fun escape(text: String): String {
         val out = StringBuilder(text.length)

@@ -17,7 +17,7 @@ struct RootlessOptions {
 
 // The rootless engine behind the helper protocol, run as the app's own
 // uid (no su): Waydroid images under tawcroot (docs/rootless.md). Same
-// commands as HelperServer; snapshots and icons are not supported yet.
+// commands as HelperServer; slots also support offline snapshots. No guest icons yet.
 class RootlessServer : public LineServer {
 public:
     RootlessServer(int in_fd, int out_fd, RootlessOptions options);

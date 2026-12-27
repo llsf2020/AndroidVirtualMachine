@@ -10,6 +10,7 @@ import queue
 import shutil
 import socket
 import stat
+import struct
 import subprocess
 import sys
 import tempfile
@@ -389,6 +390,7 @@ def main():
     ok, text = h.call("diag", name)
     check(ok and "Engine: rootless" in text, "diag")
 
+    check(not h.call("slot_snapshot", name, "busy")[0], "reject live slot snapshots")
     print("[pause, stop]")
     orphan = int(read(os.path.join(W, "orphan.pid")).strip() or 0)
     check(orphan > 0 and alive(orphan), "orphaned guest running")
@@ -399,6 +401,50 @@ def main():
     ok, text = h.call("stop", name)
     check(ok and text == "stopped", "stop: " + text)
     check(wait_for(lambda: not alive(orphan)), "orphaned guest killed")
+
+    print("[offline slot snapshots]")
+    data = os.path.join(W, "data", "example")
+    alias = data + ".link"
+    open(data, "w").write("original")
+    os.link(data, alias)
+    os.symlink("/system/bin/init", data + ".sym")
+    owners = os.path.join(W, "tawcroot/owners")
+    # Seed a guest uid/gid keyed by the original inode, then check the new key after restore.
+    def owner_offset(st):
+        mask = (1 << 64) - 1
+        v = ((st.st_ino * 0x9e3779b97f4a7c15) ^ (st.st_dev + 0x632be59bd9b4e019)) & mask
+        v = ((v ^ (v >> 29)) * 0xbf58476d1ce4e5b9) & mask
+        return (v ^ (v >> 32)) % (1 << 20)
+
+    def owner(seed=False):
+        st = os.stat(data)
+        offset = owner_offset(st)
+        with open(owners, "r+b") as table:
+            for n in range(1 << 20):
+                pos = 64 + ((offset + n) % (1 << 20)) * 24
+                table.seek(pos)
+                dev, ino, ids = struct.unpack("<QQQ", table.read(24))
+                if not ino or (dev, ino) == (st.st_dev, st.st_ino):
+                    if seed:
+                        table.seek(pos)
+                        table.write(struct.pack("<QQQ", st.st_dev, st.st_ino, (1001 << 32) | 1000))
+                    return ids if ino else None
+
+    owner(True)
+    check(not h.call("slot_snapshot", name, "../bad")[0], "reject path components")
+    ok, text = h.call("slot_snapshot", name, "first")
+    check(ok, "save slot: " + text)
+    check(not h.call("slot_snapshot", name, "first")[0], "never overwrite a snapshot")
+    ok, text = h.call("slot_snapshots", name)
+    check(ok and text.startswith("first\t") and len(text.strip().split("\t")) == 4, "snapshot listing: " + text)
+    open(data, "w").write("changed")
+    check(not h.call("slot_restore", name, "missing")[0] and read(data) == "changed", "failed restore retains data")
+    ok, text = h.call("slot_restore", name, "first")
+    check(ok and read(data) == "original", "restore data: " + text)
+    check(os.path.samefile(data, alias) and os.readlink(data + ".sym") == "/system/bin/init", "guest links preserved")
+    check(owner() == (1001 << 32) | 1000, "guest ownership follows restored inode")
+    check(h.call("slot_delete_snapshot", name, "first")[0], "delete snapshot")
+    check(h.call("slot_snapshots", name) == (True, ""), "snapshot list empty")
 
     print("[restart keeps the rootfs, init crash]")
     marker = os.path.join(R, "system/kept")

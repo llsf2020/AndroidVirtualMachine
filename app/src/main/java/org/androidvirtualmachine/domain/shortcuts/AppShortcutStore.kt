@@ -12,6 +12,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import org.androidvirtualmachine.MainActivity
 import org.androidvirtualmachine.R
+import org.androidvirtualmachine.data.models.SlotId
 import org.androidvirtualmachine.data.models.VMInstance
 import org.androidvirtualmachine.helper.GuestApp
 import org.androidvirtualmachine.helper.HelperProtocol
@@ -71,8 +72,9 @@ class AppShortcutStore @Inject constructor(@ApplicationContext private val conte
         } else {
             IconCompat.createWithResource(context, R.mipmap.ic_launcher)
         }
+        val prefix = SlotId.number(instance.id)?.let { "S$it · " }.orEmpty()
         val info = ShortcutInfoCompat.Builder(context, target.shortcutId)
-            .setShortLabel(app.label.take(MAX_SHORT_LABEL))
+            .setShortLabel((prefix + app.label).take(MAX_SHORT_LABEL))
             .setLongLabel("${app.label} (${instance.name})".take(MAX_LONG_LABEL))
             .setIcon(icon)
             .setIntent(launchIntent(target))
@@ -80,9 +82,13 @@ class AppShortcutStore @Inject constructor(@ApplicationContext private val conte
         return if (ShortcutManagerCompat.requestPinShortcut(context, info, null)) PinResult.Requested else PinResult.Unsupported
     }
 
+    fun clearCache(instanceId: String) {
+        dirOf(instanceId)?.deleteRecursively()
+    }
+
     // Drops the cache and greys out the pinned shortcuts of a deleted instance
     fun forgetInstance(instanceId: String) {
-        dirOf(instanceId)?.deleteRecursively()
+        clearCache(instanceId)
         runCatching {
             val stale = ShortcutManagerCompat.getShortcuts(context, ShortcutManagerCompat.FLAG_MATCH_PINNED)
                 .filter { ShortcutTarget.instanceOfShortcutId(it.id) == instanceId }

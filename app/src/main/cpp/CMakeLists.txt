@@ -61,6 +61,7 @@ add_library(vine_core STATIC
     rootless/ext4_extract.c
     rootless/rootless_instance.cpp
     rootless/rootless_prep.cpp
+    rootless/rootless_snapshot.cpp
 )
 target_include_directories(vine_core PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_include_directories(vine_core PRIVATE ${CMAKE_CURRENT_SOURCE_DIR}/../../../../tawcroot/include)

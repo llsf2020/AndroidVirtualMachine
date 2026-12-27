@@ -13,6 +13,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.androidvirtualmachine.data.models.SlotId
 import org.androidvirtualmachine.data.models.VMInstance
 import org.androidvirtualmachine.data.models.VMStatus
 import org.androidvirtualmachine.data.repository.InstanceRepository
@@ -79,6 +80,10 @@ class AppShortcutsViewModel @Inject constructor(
             vmManager.statusFlow(instance.id).collect { status ->
                 state.update { it.copy(status = status) }
                 if (status == VMStatus.RUNNING && !wasRunning) refresh()
+                if (status == VMStatus.ERROR) {
+                    val reason = vmManager.errorFlow(instance.id).value
+                    state.update { it.copy(loading = false, message = reason ?: "Instance stopped unexpectedly") }
+                }
                 wasRunning = status == VMStatus.RUNNING
             }
         }
@@ -94,6 +99,10 @@ class AppShortcutsViewModel @Inject constructor(
 
     fun startSelected() {
         val instance = state.value.selected ?: return
+        if (state.value.status == VMStatus.PAUSED) {
+            vmManager.resumeInstance(instance.id)
+            return
+        }
         vmManager.startInstance(instance)
         state.update { it.copy(message = "Starting ${instance.name}. The app list updates when it has booted.") }
     }
@@ -106,7 +115,7 @@ class AppShortcutsViewModel @Inject constructor(
             val result = vmManager.listApps(instance.id)
             result.onSuccess { apps ->
                 state.update { it.copy(apps = apps, icons = iconsFor(instance.id, apps), loading = false) }
-                fetchMissingIcons(instance.id, apps)
+                if (SlotId.number(instance.id) == null) fetchMissingIcons(instance.id, apps)
             }
             result.onFailure { error ->
                 state.update { it.copy(loading = false, message = error.message ?: "Could not read the app list") }

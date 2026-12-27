@@ -1,6 +1,6 @@
 # Slot APKs: hard isolation between instances (D-011)
 
-Status: steps 1–3 implemented. Device boot and interaction tests are pending.
+Status: steps 1–4 implemented. Device boot and interaction tests are pending.
 
 ## 1. Problem
 
@@ -88,9 +88,26 @@ slot renames its staging directory into place on commit and discards it
 on abort or controller death. A running engine or occupied slot rejects
 new imports. Only rootless ROMs are supported in slots.
 
+ISlot v4 requires matching app and slot APKs. The controller routes events,
+app queries and launches over each slot's helper pipes. App lists are cached
+per instance. Pinned shortcuts include the slot number in their label and
+identify the instance and package independently. Rootless guests currently
+provide package names and use the launcher fallback icon.
+
+### Offline snapshots
+
+Boot a slot at least once. Stop it before creating, restoring or deleting a
+snapshot. The controller binds the slot helper without booting the guest.
+The helper copies the extracted root filesystem, data and ROM stamp into
+private storage. It remaps ownership by inode on both copy passes. Session
+sockets and running processes are excluded. Allow space for an extra full
+copy during restore. A directory exchange publishes the restored tree, so
+a filesystem without atomic exchange support will reject the operation.
+Restoring clears the app list cache but keeps pinned shortcuts.
+
 ## 5. What stays the same
 
-The helper, tawcroot, binderd and the guest boot are unchanged: they run
+The guest boot still uses tawcroot and binderd: they run
 exactly as today, just in another package's process and directory. The
 changes are in the Kotlin app (`VineVMManager` gains a slot-backed
 `HelperClient` transport), in `VineRuntime.openDisplay` (fd instead of

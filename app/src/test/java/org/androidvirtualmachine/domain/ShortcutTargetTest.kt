@@ -1,10 +1,22 @@
 package org.androidvirtualmachine.domain
 
 import com.google.common.truth.Truth.assertThat
+import org.androidvirtualmachine.data.models.SlotId
 import org.androidvirtualmachine.domain.shortcuts.ShortcutTarget
 import org.junit.Test
 
 class ShortcutTargetTest {
+    @Test
+    fun `same package in different slots has distinct valid targets`() {
+        val ids = SlotId.numbers.map { number ->
+            val id = SlotId.create(number)
+            val target = requireNotNull(ShortcutTarget.fromExtras(id, "com.example.app"))
+            assertThat(ShortcutTarget.instanceOfShortcutId(target.shortcutId)).isEqualTo(id)
+            target.shortcutId
+        }
+        assertThat(ids).containsNoDuplicates()
+    }
+
     private val uuid = "3f1c2d4e-5a6b-4c7d-8e9f-0a1b2c3d4e5f"
 
     @Test

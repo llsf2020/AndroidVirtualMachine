@@ -91,7 +91,9 @@ Update this file in the same commit as the work it describes.
           import and controller-side ROM writer
     - [x] Bind verified slots and persist assignment during instance creation
     - [x] Route engine lifecycle, display and input to the assigned slot
-  - [ ] step 4: events, snapshots, app list, shortcuts
+  - [x] step 4: scope events and app queries to each slot, resume or boot
+        on shortcut taps, and save/list/restore/delete offline snapshots.
+        Live launcher and device validation pending.
   - [ ] step 5: hardware-bridge forwarding
 - [ ] Device profiles (DESIGN §4).
 

@@ -29,6 +29,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import java.text.DateFormat
 import java.util.Date
 import org.androidvirtualmachine.data.models.GuestResolution
+import org.androidvirtualmachine.data.models.SlotId
 import org.androidvirtualmachine.data.models.VMInstance
 import org.androidvirtualmachine.data.models.VMStatus
 import org.androidvirtualmachine.domain.StorageSizing
@@ -119,6 +120,7 @@ fun InstanceDetailScreen(
                             vm.launch(instance)
                             onLaunch(instance.id)
                         },
+                        enabled = snapshots.busy == null,
                         modifier = Modifier.weight(1f),
                     ) {
                         Icon(Icons.Filled.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
@@ -134,7 +136,7 @@ fun InstanceDetailScreen(
                 }
                 OutlinedButton(
                     onClick = { showDeleteConfirm = true },
-                    enabled = instance.status == VMStatus.STOPPED,
+                    enabled = instance.status == VMStatus.STOPPED && snapshots.busy == null,
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = MaterialTheme.colorScheme.error),
                 ) {
                     Icon(Icons.Filled.Delete, contentDescription = "Delete")
@@ -150,6 +152,7 @@ fun InstanceDetailScreen(
 
             SnapshotsSection(
                 state = snapshots,
+                slot = SlotId.number(instance.id) != null,
                 running = instance.status != VMStatus.STOPPED && instance.status != VMStatus.ERROR,
                 onCreate = vm::createSnapshot,
                 onRestore = vm::restoreSnapshot,
@@ -267,16 +270,18 @@ private fun DisplaySection(
 @Composable
 private fun SnapshotsSection(
     state: SnapshotsUiState,
+    slot: Boolean,
     running: Boolean,
     onCreate: () -> Unit,
     onRestore: (String) -> Unit,
     onDelete: (String) -> Unit,
 ) {
+    val writable = state.busy == null && (!slot || !running)
     var pendingRestore by remember { mutableStateOf<String?>(null) }
     Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
             Text("Snapshots", style = MaterialTheme.typography.titleSmall)
-            OutlinedButton(onClick = onCreate, enabled = state.busy == null) { Text("Create snapshot") }
+            OutlinedButton(onClick = onCreate, enabled = writable) { Text("Create snapshot") }
         }
         if (state.busy != null) {
             Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(10.dp)) {
@@ -284,7 +289,12 @@ private fun SnapshotsSection(
                 Text(state.busy, style = MaterialTheme.typography.bodySmall)
             }
         }
-        if (state.items.isEmpty()) {
+        if (slot) {
+            Text(
+                "Boot the slot once, then stop it to save or restore its system and user data. A full copy needs extra storage.",
+                style = MaterialTheme.typography.bodySmall,
+            )
+        } else if (state.items.isEmpty()) {
             Text(
                 "A snapshot saves the instance's disk so you can go back to it later.",
                 style = MaterialTheme.typography.bodySmall,
@@ -294,7 +304,8 @@ private fun SnapshotsSection(
         state.items.forEach { item ->
             SnapshotRow(
                 item = item,
-                canRestore = !running && state.busy == null,
+                canRestore = !running && writable,
+                canDelete = writable,
                 onRestore = { pendingRestore = item.name },
                 onDelete = { onDelete(item.name) },
             )
@@ -318,7 +329,7 @@ private fun SnapshotsSection(
 }
 
 @Composable
-private fun SnapshotRow(item: SnapshotInfo, canRestore: Boolean, onRestore: () -> Unit, onDelete: () -> Unit) {
+private fun SnapshotRow(item: SnapshotInfo, canRestore: Boolean, canDelete: Boolean, onRestore: () -> Unit, onDelete: () -> Unit) {
     Row(Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
         Column(Modifier.weight(1f)) {
             Text(item.name, style = MaterialTheme.typography.bodyMedium)
@@ -330,6 +341,6 @@ private fun SnapshotRow(item: SnapshotInfo, canRestore: Boolean, onRestore: () -
             )
         }
         TextButton(onClick = onRestore, enabled = canRestore) { Text("Restore") }
-        IconButton(onClick = onDelete) { Icon(Icons.Filled.Delete, contentDescription = "Delete snapshot") }
+        IconButton(onClick = onDelete, enabled = canDelete) { Icon(Icons.Filled.Delete, contentDescription = "Delete snapshot") }
     }
 }

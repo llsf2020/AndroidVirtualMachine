@@ -66,7 +66,7 @@ class SlotBinding private constructor(private val context: Context, private val 
             try {
                 val api = withTimeoutOrNull(10_000) { connection.ready.await() } ?: error("Slot $number timed out")
                 withContext(Dispatchers.IO) {
-                    check(api.protocolVersion() == 3 && api.slotNumber() == number) { "Update Slot $number to match AVM" }
+                    check(api.protocolVersion() == 4 && api.slotNumber() == number) { "Update Slot $number to match AVM" }
                 }
                 return connection
             } catch (e: Throwable) {

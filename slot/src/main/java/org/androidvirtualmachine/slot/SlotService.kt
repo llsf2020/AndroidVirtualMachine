@@ -228,7 +228,7 @@ class SlotService : Service() {
     }
 
     companion object {
-        const val PROTOCOL_VERSION = 3
+        const val PROTOCOL_VERSION = 4
         private const val TAG = "AvmSlot"
         private const val HELPER_LIB = "libvine_helper.so"
         private const val NEVER_STARTED = -1

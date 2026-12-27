@@ -6,6 +6,19 @@ import org.junit.Test
 
 class HelperProtocolTest {
     @Test
+    fun `slot events cannot cross instance or helper boundaries`() {
+        val one = "s1_" + "a".repeat(32)
+        val two = "s2_" + "a".repeat(32)
+        for (kind in listOf("state", "snapshot", "restore")) {
+            val event = HelperEvent(kind, listOf(one, "running"))
+            assertThat(HelperProtocol.acceptsEvent(event, one)).isTrue()
+            assertThat(HelperProtocol.acceptsEvent(event, two)).isFalse()
+            assertThat(HelperProtocol.acceptsEvent(event, null)).isFalse()
+            assertThat(HelperProtocol.acceptsEvent(HelperEvent(kind, emptyList()), one)).isFalse()
+        }
+    }
+
+    @Test
     fun `escape and unescape round trip special characters`() {
         val text = "a\tb\nc\r\\d \\n literal"
         assertThat(HelperProtocol.unescape(HelperProtocol.escape(text))).isEqualTo(text)

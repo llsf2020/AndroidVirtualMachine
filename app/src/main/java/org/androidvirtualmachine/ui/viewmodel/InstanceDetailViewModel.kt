@@ -3,6 +3,7 @@ package org.androidvirtualmachine.ui.viewmodel
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
+import java.io.IOException
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -114,8 +115,12 @@ class InstanceDetailViewModel @Inject constructor(
     fun loadSnapshots() {
         viewModelScope.launch {
             val instance = instanceRepo.getById(instanceIdFlow.value) ?: return@launch
-            val items = vmManager.listSnapshots(instance)
-            snapshotsFlow.update { it.copy(items = items) }
+            try {
+                val items = vmManager.listSnapshots(instance)
+                if (instance.id == instanceIdFlow.value) snapshotsFlow.update { it.copy(items = items) }
+            } catch (e: IOException) {
+                snapshotsFlow.update { it.copy(message = e.message) }
+            }
         }
     }
 
@@ -129,8 +134,9 @@ class InstanceDetailViewModel @Inject constructor(
     fun deleteSnapshot(name: String) {
         viewModelScope.launch {
             val instance = instanceRepo.getById(instanceIdFlow.value) ?: return@launch
+            snapshotsFlow.update { it.copy(busy = "Deleting $name") }
             val reply = vmManager.deleteSnapshot(instance, name)
-            if (!reply.ok) snapshotsFlow.update { it.copy(message = reply.payload) }
+            snapshotsFlow.update { it.copy(busy = null, message = if (reply.ok) null else reply.payload) }
             loadSnapshots()
         }
     }
