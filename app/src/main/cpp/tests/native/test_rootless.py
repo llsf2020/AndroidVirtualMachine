@@ -285,7 +285,7 @@ def read(path):
 def main():
     top = tempfile.mkdtemp(prefix="vine-rootless-")
     base = os.path.join(top, "d" * 40, "files", "instances")
-    name = "0123abcd-4567-89ef-0123-456789abcdef"
+    name = "s1_0123abcd456789ef0123456789abcdef"
     inst = os.path.join(base, name)
     lib = os.path.join(top, "lib")
     os.makedirs(inst)
@@ -391,11 +391,57 @@ def main():
     check(ok and "Engine: rootless" in text, "diag")
 
     check(not h.call("slot_snapshot", name, "busy")[0], "reject live slot snapshots")
+    print("[slot hardware]")
+    run = os.open(os.path.join(W, "run"), os.O_RDONLY | os.O_DIRECTORY)
+    endpoint = f"/proc/self/fd/{run}/avm-hw"
+
+    def connect_hw():
+        peer = socket.socket(socket.AF_UNIX, socket.SOCK_SEQPACKET)
+        peer.settimeout(3)
+        peer.connect(endpoint)
+        return peer
+
+    check(not os.path.exists(endpoint), "no hardware by default")
+    sample = "battery 123 80 0"
+    check(not h.call("hardware", name, sample)[0], "no data before opt-in")
+    check(h.call("hardware", name, "open")[0], "open hardware via long private path")
+    check(not h.call("hardware", "s2_" + name[3:], sample)[0], "reject other instance")
+    check(not h.call("hardware", name, "unknown 0")[0], "reject unknown source")
+    check(not h.call("hardware", name, "light " + "9" * 200)[0], "bounded records")
+    h.fire("hardware", name, sample)
+    with connect_hw() as peer:
+        check(peer.recv(256) == b"v1 battery 123 80 0", "replay latest battery")
+        for record in ("accel 124 0 0 9.8", "location 125 0 0 10", "light 126 30"):
+            h.fire("hardware", name, record)
+            check(peer.recv(256) == ("v1 " + record).encode(), "forward " + record.split()[0])
+        peer.send(b"v1 vibrate 20")
+        check(peer.recv(256) == b"", "vibration disabled")
+    check(h.call("hardware", name, "close")[0] and not os.path.exists(endpoint), "revoke hardware")
+    check(h.call("hardware", name, "open-vibration")[0], "enable bounded vibration")
+    with connect_hw() as peer:
+        peer.send(b"v1 vibrate 251")
+        check(peer.recv(256) == b"", "no stale replay, reject excessive pulse")
+    peer = connect_hw()
+    peer.send(b"v1 vibrate 30")
+    deadline = time.monotonic() + 4
+    event = None
+    while time.monotonic() < deadline:
+        try:
+            event = h.events.get(timeout=0.2)
+            if event[0] == "vibrate":
+                break
+        except queue.Empty:
+            pass
+    check(event == ["vibrate", name, "30"], "vibrate only the requesting slot")
     print("[pause, stop]")
     orphan = int(read(os.path.join(W, "orphan.pid")).strip() or 0)
     check(orphan > 0 and alive(orphan), "orphaned guest running")
     ok, _ = h.call("pause", name)
     check(ok and h.wait_state(name, "paused") is not None, "pause")
+    check(peer.recv(256) == b"" and not os.path.exists(endpoint), "pause closes the bridge")
+    peer.close()
+    check(not h.call("hardware", name, "open")[0], "paused slot refuses hardware")
+    os.close(run)
     ok, _ = h.call("resume", name)
     check(ok and h.wait_state(name, "running") is not None, "resume")
     ok, text = h.call("stop", name)

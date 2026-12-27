@@ -1,5 +1,6 @@
 #pragma once
 
+#include "hardware_bridge.h"
 #include "line_server.h"
 #include "../rootless/rootless_instance.h"
 
@@ -40,6 +41,7 @@ private:
     bool path_allowed(const std::string& path) const;
 
     RootlessOptions options_;
+    std::unordered_map<std::string, std::unique_ptr<HardwareBridge>> bridges_;
     std::unordered_map<std::string, std::unique_ptr<rootless::Instance>> instances_;
     std::unordered_map<std::string, std::string> last_state_;
 };

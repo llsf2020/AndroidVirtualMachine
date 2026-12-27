@@ -94,6 +94,12 @@ Instance* RootlessServer::running(const std::string& id, const std::vector<std::
 void RootlessServer::tick() {
     for (auto& [name, in] : instances_) {
         in->poll();
+        if (in->state() != Instance::State::Running) {
+            bridges_.erase(name);
+        } else if (auto it = bridges_.find(name); it != bridges_.end()) {
+            const int ms = it->second->poll_vibration();
+            if (ms) emit("vibrate", {name, std::to_string(ms)});
+        }
         const std::string now = rootless::state_name(in->state());
         std::string& last = last_state_[name];
         if (now != last) {
@@ -104,6 +110,7 @@ void RootlessServer::tick() {
 }
 
 void RootlessServer::shutdown() {
+    bridges_.clear();
     for (auto& [name, in] : instances_) in->stop();
 }
 
@@ -113,6 +120,30 @@ void RootlessServer::dispatch(const std::string& id, const std::string& cmd, con
                             "\nbase=" + options_.base_dir);
     } else if (cmd == "probe") {
         reply(id, true, diagnostics::capabilities_to_text(diagnostics::probe_host()));
+    } else if (cmd == "hardware") {
+        if (args.size() != 2) return reply(id, false, "invalid hardware arguments");
+        const auto& name = args[0];
+        const auto& record = args[1];
+        if (record == "close") {
+            bridges_.erase(name);
+            return reply(id, true, "");
+        }
+        Instance* in = find(name);
+        if (!in || in->state() != Instance::State::Running || in->config().path != options_.base_dir + "/" + name ||
+            name.size() != 35 || name[0] != 's' || name[1] < '1' || name[1] > '4' || name[2] != '_' ||
+            name.find_first_not_of("0123456789abcdef", 3) != std::string::npos)
+            return reply(id, false, "expected a running slot");
+        if (record == "open" || record == "open-vibration") {
+            bridges_.erase(name);
+            auto bridge = std::make_unique<HardwareBridge>();
+            if (!bridge->start(in->config().path + "/rootless/run", record == "open-vibration"))
+                return reply(id, false, "hardware socket unavailable");
+            bridges_[name] = std::move(bridge);
+            return reply(id, true, "");
+        }
+        auto it = bridges_.find(name);
+        const bool ok = it != bridges_.end() && it->second->publish(record);
+        reply(id, ok, ok ? "" : "hardware sample refused");
     } else if (cmd == "start") {
         cmd_start(id, args);
     } else if (cmd == "stop" || cmd == "kill") {

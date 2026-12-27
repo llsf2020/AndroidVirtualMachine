@@ -8,6 +8,7 @@ package org.androidvirtualmachine.slot;
 
 interface ISlot {
     // Bumped on any incompatible change; AVM refuses a slot that differs.
+    const int PROTOCOL_VERSION = 5;
     int protocolVersion();
 
     // Which slot this is (1..N).

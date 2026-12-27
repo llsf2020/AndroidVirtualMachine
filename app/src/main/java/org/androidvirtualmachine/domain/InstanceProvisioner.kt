@@ -83,7 +83,7 @@ class InstanceProvisioner @Inject constructor(@ApplicationContext private val co
         val owner = Binder()
         var pending = false
         try {
-            check(slot.protocolVersion() == 4) { "Update the slot APK before importing" }
+            check(slot.protocolVersion() == ISlot.PROTOCOL_VERSION) { "Update the slot APK before importing" }
             unpack(vrom, freeBytes(), onProgress) { names ->
                 require("ramdisk.img" !in names) { "Slots require a rootless ROM" }
                 val pipes = slot.beginImport(instanceId, "vendor.img" in names, owner)

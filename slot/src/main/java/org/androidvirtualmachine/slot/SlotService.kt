@@ -45,7 +45,7 @@ class SlotService : Service() {
     private val binder = object : ISlot.Stub() {
         override fun protocolVersion(): Int {
             enforceCaller()
-            return PROTOCOL_VERSION
+            return ISlot.PROTOCOL_VERSION
         }
 
         override fun slotNumber(): Int {
@@ -228,7 +228,6 @@ class SlotService : Service() {
     }
 
     companion object {
-        const val PROTOCOL_VERSION = 4
         private const val TAG = "AvmSlot"
         private const val HELPER_LIB = "libvine_helper.so"
         private const val NEVER_STARTED = -1

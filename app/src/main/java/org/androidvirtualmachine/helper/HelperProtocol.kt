@@ -32,6 +32,11 @@ object HelperProtocol {
         return if (slotId != null) id == slotId else SlotId.number(id) == null
     }
 
+    fun vibrationMillis(event: HelperEvent, slotId: String): Long? {
+        if (event.name != "vibrate" || event.fields.size != 2 || !acceptsEvent(event, slotId)) return null
+        return event.fields[1].toLongOrNull()?.takeIf { it in 1L..250L }
+    }
+
     fun escape(text: String): String {
         val out = StringBuilder(text.length)
         for (c in text) {

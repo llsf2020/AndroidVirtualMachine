@@ -1,6 +1,6 @@
 # Slot APKs: hard isolation between instances (D-011)
 
-Status: steps 1–4 implemented. Device boot and interaction tests are pending.
+Status: steps 1–5 implemented. Device boot and interaction tests are pending.
 
 ## 1. Problem
 
@@ -69,7 +69,7 @@ AVM's uid (from `PackageManager`).
 | `openDisplay(): ParcelFileDescriptor` | The instance's `vinefb` opened read-write by the slot; AVM mmaps the fd instead of opening a path |
 | `input(byte[] packed)` | Touch / key / text, batched (today's `sendTouch`/`sendKey`/`sendText`) |
 | `beginImport` / `finishImport` | AVM writes the images to slot-owned staging files and commits the instance |
-| `hardware(String kind, byte[] data)` | Hardware-bridge samples (sensors, location, camera frames later) forwarded into the guest |
+| `hardware` over the engine pipes | Sensor, location and battery samples to the guest and bounded vibration requests back |
 | `wipe()` | Delete the instance's data in the slot |
 
 Display zero-copy (AHardwareBuffer over a socket) comes later; the first
@@ -88,7 +88,7 @@ slot renames its staging directory into place on commit and discards it
 on abort or controller death. A running engine or occupied slot rejects
 new imports. Only rootless ROMs are supported in slots.
 
-ISlot v4 requires matching app and slot APKs. The controller routes events,
+ISlot v5 requires matching app and slot APKs. The controller routes events,
 app queries and launches over each slot's helper pipes. App lists are cached
 per instance. Pinned shortcuts include the slot number in their label and
 identify the instance and package independently. Rootless guests currently
@@ -132,4 +132,33 @@ path), and the new `slot/` module.
    (process pipe vs. `ISlot`).
 3. ROM import into a slot; start/stop/display/input end to end.
 4. Events, snapshots, app list, shortcuts through the slot.
-5. Hardware-bridge forwarding (lands with phase 3's virtual HALs).
+5. Hardware-bridge forwarding to the guest socket.
+
+## 8. Hardware socket (ISlot v5)
+
+Select Off, Simulated or Host for each source in the slot details. All
+default to Off. Simulation uses a stationary device, zero coordinates and
+80% unplugged battery. Vibration supports only Off and Host. The app
+requests location permission only when Host location is selected. Coarse
+permission uses the network provider. Missing permission or hardware
+produces no samples. Only a resumed, running slot display forwards data.
+Stopping, pausing or leaving it closes clients and drops the sample cache.
+
+The controller sends `hardware <id> open` (or `open-vibration`), samples
+and `close` as separate helper requests through the existing engine pipes.
+The guest connects to `/run/user/1000/avm-hw` using Unix SOCK_SEQPACKET.
+Up to eight same-UID clients receive the latest record for each enabled
+channel on connect, then updates. Reconnect after EOF. Slow readers are
+disconnected. Each packet contains one ASCII line without a newline.
+
+- `v1 accel|gyro|mag <ns> <x> <y> <z>` uses Android sensor axes and units.
+- `v1 light|proximity <ns> <value>` uses lux or cm.
+- `v1 location <ns> <latitude> <longitude> <accuracy_m>` uses degrees.
+- `v1 battery <ns> <percent> <plugged>` uses 0 or 1 for plugged.
+- Timestamps are host elapsed realtime in nanoseconds. The only guest
+  request is `v1 vibrate <ms>` (1–250 ms, at most once per second).
+  Invalid requests disconnect that client.
+
+The native integration test acts as the guest reader. Registering Android
+HAL services in the AOSP device tree remains phase 3 work. This socket
+shares data with the entire selected guest, without per-guest-app filtering.

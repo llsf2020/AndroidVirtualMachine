@@ -75,7 +75,7 @@ Update this file in the same commit as the work it describes.
   - [ ] step 3: turn on in the app's rootless engine after a device boot
 - [x] Slot APK design: process model, IPC, instance ↔ slot assignment
       ([SLOTS.md](SLOTS.md)).
-- [ ] Slot APK implementation ([SLOTS.md §7](SLOTS.md#7-implementation-order)):
+- [x] Slot APK implementation ([SLOTS.md §7](SLOTS.md#7-implementation-order)):
   - [x] step 1: `slot/` module (flavors slot1…slot4), `SlotService` with
         `ISlot` AIDL, signature permission `SLOT_CONTROL` (declared by the
         app and every slot), caller-uid check; CI builds slot1.
@@ -94,7 +94,9 @@ Update this file in the same commit as the work it describes.
   - [x] step 4: scope events and app queries to each slot, resume or boot
         on shortcut taps, and save/list/restore/delete offline snapshots.
         Live launcher and device validation pending.
-  - [ ] step 5: hardware-bridge forwarding
+  - [x] step 5: per-slot sensor, location, battery and vibration forwarding
+        over the v5 helper pipes and guest socket. Guest HALs and physical
+        device verification are pending.
 - [ ] Device profiles (DESIGN §4).
 
 ## Phase 3 and later

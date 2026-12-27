@@ -150,6 +150,8 @@ fun InstanceDetailScreen(
                 onResolution = vm::setResolution,
             )
 
+            if (SlotId.number(instance.id) != null) SlotHardwareSettings(instance.id)
+
             SnapshotsSection(
                 state = snapshots,
                 slot = SlotId.number(instance.id) != null,

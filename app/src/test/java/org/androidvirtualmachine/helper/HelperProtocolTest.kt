@@ -6,6 +6,20 @@ import org.junit.Test
 
 class HelperProtocolTest {
     @Test
+    fun `vibration requires a matching slot and a single bounded duration`() {
+        val id = "s1_" + "a".repeat(32)
+        fun pulse(value: String) = HelperEvent("vibrate", listOf(id, value))
+
+        assertThat(HelperProtocol.vibrationMillis(pulse("250"), id)).isEqualTo(250L)
+        assertThat(HelperProtocol.vibrationMillis(pulse("1"), "s2_" + "a".repeat(32))).isNull()
+        for (invalid in listOf("0", "-1", "251", "1 2", "NaN", "9".repeat(32))) {
+            assertThat(HelperProtocol.vibrationMillis(pulse(invalid), id)).isNull()
+        }
+        assertThat(HelperProtocol.vibrationMillis(HelperEvent("vibrate", listOf(id, "1", "2")), id)).isNull()
+        assertThat(HelperProtocol.vibrationMillis(HelperEvent("state", listOf(id, "1")), id)).isNull()
+    }
+
+    @Test
     fun `slot events cannot cross instance or helper boundaries`() {
         val one = "s1_" + "a".repeat(32)
         val two = "s2_" + "a".repeat(32)

@@ -60,6 +60,8 @@ class VMDisplayViewModel @Inject constructor(
     private val lock = Any()
     private var jobs = emptyList<Job>()
 
+    suspend fun forwardHardware(id: String) = vmManager.forwardHardware(id)
+
     fun attach(id: String) {
         detach()
         val statusJob = viewModelScope.launch {

@@ -149,6 +149,13 @@ class VineVMManager @Inject constructor(
         }
     }
 
+    suspend fun forwardHardware(id: String) {
+        val session = slots[id] ?: return
+        SlotHardware(context, id, session.client).forward {
+            slots[id] === session && flowFor(id).value == VMStatus.RUNNING
+        }
+    }
+
     private suspend fun releaseSlot(id: String) {
         val session = slots.remove(id) ?: return
         session.events.cancel()
@@ -265,6 +272,7 @@ class VineVMManager @Inject constructor(
             val number = SlotId.number(instance.id)
             if (number != null) {
                 SlotBinding.bind(context, number).use { it.slot.wipe(instance.id) }
+                HardwareSettings.clear(context, instance.id)
             } else {
                 val dir = File(instance.storagePath)
                 if (dir.exists()) dir.deleteRecursively()

@@ -59,7 +59,10 @@ import androidx.core.view.WindowCompat
 import androidx.core.view.WindowInsetsCompat
 import androidx.core.view.WindowInsetsControllerCompat
 import androidx.hilt.lifecycle.viewmodel.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import org.androidvirtualmachine.data.models.NavButtonsMode
 import org.androidvirtualmachine.data.models.ScreenFit
@@ -79,6 +82,11 @@ fun VMDisplayScreen(instanceId: String, onBack: () -> Unit, modifier: Modifier =
 
     ImmersiveEffect(lockPortrait = screenFit == ScreenFit.FILL)
 
+    val lifecycle = LocalLifecycleOwner.current.lifecycle
+    val running = vm.status == VMStatus.RUNNING
+    LaunchedEffect(instanceId, lifecycle, running) {
+        if (running) lifecycle.repeatOnLifecycle(Lifecycle.State.RESUMED) { vm.forwardHardware(instanceId) }
+    }
     DisposableEffect(instanceId) {
         vm.attach(instanceId)
         onDispose { vm.detach() }
