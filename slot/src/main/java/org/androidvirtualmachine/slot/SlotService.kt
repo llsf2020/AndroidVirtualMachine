@@ -104,7 +104,7 @@ class SlotService : Service() {
                 if (!target.exists()) return
                 // Guest rootfs trees contain symlinks. Never follow them during deletion.
                 try {
-                    Files.walkFileTree(target.toPath(), object : SimpleFileVisitor<Path>() {
+                    val visitor = object : SimpleFileVisitor<Path>() {
                         override fun visitFile(file: Path, attrs: BasicFileAttributes): java.nio.file.FileVisitResult {
                             Files.delete(file)
                             return java.nio.file.FileVisitResult.CONTINUE
@@ -115,7 +115,8 @@ class SlotService : Service() {
                             Files.delete(dir)
                             return java.nio.file.FileVisitResult.CONTINUE
                         }
-                    })
+                    }
+                    Files.walkFileTree(target.toPath(), visitor)
                 } catch (e: IOException) {
                     throw IllegalStateException("Could not delete the slot files", e)
                 }
