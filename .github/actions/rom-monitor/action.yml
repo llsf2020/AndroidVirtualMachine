@@ -1,0 +1,5 @@
+name: ROM build monitor
+description: Save runner resource samples and periodic log snapshots during AOSP sync and build
+runs:
+  using: node24
+  main: start.cjs
