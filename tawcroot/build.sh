@@ -87,7 +87,28 @@ CLEAT_DIR="$(dep_dir cleat)"
 # Cleat is pinned to a specific commit in deps/deps.list. cleat is not
 # released; api churn is expected. See docs/tawcroot/testing.md "Testing strategy".
 setup_cleat() {
-    dep_ensure cleat
+    # Only a fresh CI checkout may fall back to the official source archive.
+    # Never replace an existing checkout or ignore a mismatched dependency.
+    if [ "${GITHUB_ACTIONS:-}" != true ] || [ -e "$CLEAT_DIR" ]; then
+        dep_ensure cleat
+        return
+    fi
+    deps_verify_all
+    if dep_ensure cleat; then return; fi
+    [ ! -e "$CLEAT_DIR" ] || return 1
+    _dep_lookup cleat
+    [ "$DEP_COMMIT" = f53455f54700d7238097f903f461b85b41bfbd38 ] || return 1
+    local tmp
+    tmp="$(mktemp -d "$REPO_DIR/deps/.cleat.XXXXXX")"
+    echo "==> retrying pinned cleat via Codeberg archive"
+    curl -fsSL --retry 3 --retry-all-errors --connect-timeout 20 --max-time 90 \
+        "${DEP_REPO%.git}/archive/$DEP_COMMIT.tar.gz" -o "$tmp/source.tar.gz"
+    echo "27ed7ebd85bd51453f06bcda0951e92f093cf04d72a4a158129753a7bcdba8be  $tmp/source.tar.gz" | sha256sum -c -
+    mkdir "$tmp/source"
+    tar -xzf "$tmp/source.tar.gz" --strip-components=1 -C "$tmp/source"
+    mv -T "$tmp/source" "$CLEAT_DIR"
+    rm -f "$tmp/source.tar.gz"
+    rmdir "$tmp"
 }
 
 # NDK lookup mirrors scripts/build-proot.sh (we share the same NDK install).
