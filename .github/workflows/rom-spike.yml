@@ -17,7 +17,9 @@ on:
         default: "13.0.0"
       lunch_target:
         description: lunch target
-        default: redroid_arm64_only-userdebug
+        type: choice
+        options: [avm_arm64-userdebug, redroid_arm64_only-userdebug]
+        default: avm_arm64-userdebug
       build_jobs:
         description: Parallel Ninja jobs (Soong graph generation stays single-threaded)
         type: choice
@@ -178,6 +180,10 @@ jobs:
           # Now the remaining object stores can go too.
           rm -rf "$SRC/.repo/project-objects" "$SRC/.repo/projects"
 
+      - name: Install AVM device tree
+        if: inputs.lunch_target == 'avm_arm64-userdebug'
+        run: bash rom/device/install.sh "$SRC"
+
       - name: Measure source
         run: |
           {
@@ -278,12 +284,12 @@ jobs:
 
       # Only this audited spike target has known manifest metadata.
       - name: Verify and retain the experimental Slot package
-        if: success() && inputs.build && inputs.lunch_target == 'redroid_arm64_only-userdebug' && startsWith(inputs.aosp_tag, 'android-13.')
+        if: success() && inputs.build && (inputs.lunch_target == 'redroid_arm64_only-userdebug' || inputs.lunch_target == 'avm_arm64-userdebug') && startsWith(inputs.aosp_tag, 'android-13.')
         uses: ./.github/actions/package-rom
         with:
           products: /aosp/src/out/target/product
           output: /aosp/slot-package
-          name: avm-test-api33-arm64
+          name: avm-test-api33-arm64-${{ inputs.lunch_target }}
           label: AVM experimental Android 13 arm64
 
       - name: Report

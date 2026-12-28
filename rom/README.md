@@ -60,13 +60,13 @@ The container has its own PID, UTS, IPC, network and mount namespaces and a cgro
 ## Android 13 Slot test artifacts
 
 The manual rom-spike workflow packages successful Android 13 builds of
-`redroid_arm64_only-userdebug` for import testing. It keeps the archive in
+`avm_arm64-userdebug` or `redroid_arm64_only-userdebug` for import testing. It keeps the archive in
 Actions for three days. It does not create a release. The experimental
 redroid binaries still require replacement before distribution (AVM audit §2).
 Booting with the AVM guest services has not been verified.
 
-Download the artifact named `avm-test-api33-arm64-<run>-<attempt>`, unzip
-the outer archive, and run `shasum -a 256 -c avm-test-api33-arm64.vrom.sha256`
+Download the artifact named `avm-test-api33-arm64-<target>-<run>-<attempt>`, unzip
+the outer archive, and run `shasum -a 256 -c avm-test-api33-arm64-<target>.vrom.sha256`
 in the extracted directory. Import the inner .vrom from the ROMs screen.
 The regular build workflow uploads a separate non-bootable fixture for CI.
 

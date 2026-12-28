@@ -1,12 +1,9 @@
 # AVM arm64 guest components
 
-This is a product fragment for Android 13. Copy the directory into
-`device/avm/arm64` under the AOSP tree and include the following in the
-AVM product makefile when bringing up the device.
-
-```make
-$(call inherit-product, device/avm/arm64/avm.mk)
-```
+The ROM workflow installs device/avm after patching the Android 13 source tree.
+The avm_arm64-userdebug target inherits the ARM64-only redroid product and
+its board layout. The original redroid_arm64_only-userdebug target remains
+available for comparison. Both still depend on experimental prebuilts.
 
 The userdebug probe in `/vendor/bin/avm_hw_probe` listens for one record
 for up to three seconds. Enable Simulated battery in the Slot settings
@@ -17,5 +14,4 @@ and never requests vibration. Exit 0 means a record passed validation,
 Future HAL services can link `libavm_guest_bridge` and include `bridge.h`.
 Use one reader per connection. Reconnect with backoff after a disconnect
 or when the display resumes. See docs/avm/SLOTS.md for the wire format.
-The library and probe do not register Android HALs. The redroid feasibility
-target remains separate from this in-development device tree.
+The library and probe do not register Android HALs.

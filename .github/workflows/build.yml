@@ -95,6 +95,7 @@ jobs:
             packages: python3 e2fsprogs android-sdk-libsparse-utils
             run: |
               sh rom/agent/test/run_tests.sh
+              bash rom/device/test.sh
               python3 -m py_compile rom/package_vrom.py scripts/generate_manifest.py
               python3 rom/test_package_slot.py
               python3 rom/test_package_slot.py --fixture "$RUNNER_TEMP/fixture-products"
