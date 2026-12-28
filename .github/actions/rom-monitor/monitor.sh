@@ -7,19 +7,21 @@ uploader=$3
 # The original step's output and summary files expire when the launcher exits.
 unset GITHUB_OUTPUT GITHUB_STEP_SUMMARY
 src=${ROM_LOG_DIR:-/aosp}
-build_samples=0
 mkdir -p "$dir/snapshot"
 sample=0
 while [[ ! -e "$dir/stop" ]]; do
-  interval=60
-  cadence=5
-  if [[ -s "$dir/container" && $build_samples -lt 80 ]]; then
-    interval=15
-    cadence=4
-    (( build_samples += 1 ))
-  fi
+  started=$SECONDS
+  interval=15
+  cadence=4
   {
     date -u +%FT%TZ
+    echo "heartbeat sample=$sample"
+    if [[ -f "$dir/deadline" ]]; then
+      echo "budget_seconds=$(( $(cat "$dir/deadline") - $(date +%s) ))"
+    fi
+    if [[ -s "$src/build.log" ]]; then
+      tail -c 65536 "$src/build.log" | grep -aoE '\[ *[0-9]+% [0-9]+/[0-9]+\]' | tail -1
+    fi
     cat /proc/loadavg
     free -m
     df -h / /mnt "$src"
@@ -30,6 +32,7 @@ while [[ ! -e "$dir/stop" ]]; do
     done
     if [[ -s "$dir/container" ]]; then
       container=$(cat "$dir/container")
+      timeout 3 docker inspect --format 'state={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' "$container" 2>/dev/null
       pid=$(timeout 3 docker inspect --format '{{.State.Pid}}' "$container" 2>/dev/null) || pid=0
       if [[ "$pid" =~ ^[1-9][0-9]*$ && -r /proc/$pid/cgroup ]]; then
         group=$(awk -F: '$1 == "0" {print $3}' "/proc/$pid/cgroup")
@@ -44,19 +47,20 @@ while [[ ! -e "$dir/stop" ]]; do
     ps -eo pid,comm,rss,pcpu --sort=-rss | head -9
   } >> "$dir/resources.log" 2>&1
 
-  # During the first 20 minutes of the build upload every minute.
+  # Keep each upload bounded even late in the build. Retain the full local log.
   if (( sample % cadence == 0 )) && ! kill -0 "${upload_pid:-invalid}" 2>/dev/null; then
-    cp "$dir/resources.log" "$dir/snapshot/"
+    tail -n 1200 "$dir/resources.log" > "$dir/snapshot/resources.log"
+    tail -n 20 "$dir/monitor.log" > "$dir/snapshot/monitor.log"
     for f in sync patch build; do
       if [[ -f "$src/$f.log" ]]; then
         tail -c 524288 "$src/$f.log" > "$dir/snapshot/$f.log"
       fi
     done
     (
-      name="rom-progress-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$sample"
+      name="rom-progress-${ROM_PARTITION:-all}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$sample"
       # Match the inputs in the pinned upload-artifact action.yml. Only record
       # the exit status, since network errors may contain signed download URLs.
-      timeout 90 env INPUT_NAME="$name" INPUT_PATH="$dir/snapshot" \
+      timeout -k 5 50 env INPUT_NAME="$name" INPUT_PATH="$dir/snapshot" \
         INPUT_ARCHIVE=true INPUT_OVERWRITE=false INPUT_INCLUDE-HIDDEN-FILES=false \
         INPUT_IF-NO-FILES-FOUND=error INPUT_RETENTION-DAYS=14 INPUT_COMPRESSION-LEVEL=6 \
         "$node" "$uploader" >/dev/null 2>&1
@@ -66,6 +70,8 @@ while [[ ! -e "$dir/stop" ]]; do
     upload_pid=$!
   fi
   (( sample += 1 ))
-  sleep "${SAMPLE_SECONDS:-$interval}"
+  delay=$((interval - (SECONDS - started)))
+  (( delay > 0 )) || delay=1
+  sleep "${SAMPLE_SECONDS:-$delay}"
 done
 wait

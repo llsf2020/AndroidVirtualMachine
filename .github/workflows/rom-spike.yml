@@ -42,7 +42,24 @@ env:
   SRC: /aosp/src
 
 jobs:
+  prepare:
+    runs-on: ubuntu-24.04
+    outputs:
+      epoch: ${{ steps.clock.outputs.epoch }}
+    steps:
+      - id: clock
+        run: echo "epoch=$(date +%s)" >> "$GITHUB_OUTPUT"
+
   spike:
+    needs: prepare
+    strategy:
+      fail-fast: false
+      matrix:
+        partition: ${{ fromJSON(inputs.build && '["system","vendor"]' || '["sync"]') }}
+    env:
+      ROM_PARTITION: ${{ matrix.partition }}
+      BUILD_DATETIME: ${{ needs.prepare.outputs.epoch }}
+      BUILD_NUMBER: ${{ github.run_id }}
     runs-on: ubuntu-24.04
     timeout-minutes: 358
     steps:
@@ -127,7 +144,7 @@ jobs:
           git config --global color.ui false
           git lfs install --skip-repo
 
-      - name: Sample resources and upload progress more often during Soong startup
+      - name: Sample every 15 seconds and upload minute snapshots
         uses: ./.github/actions/rom-monitor
 
       - name: Fetch redroid patches
@@ -164,6 +181,8 @@ jobs:
             echo "$(date -u +%FT%TZ) syncing $(basename "$b")"
             repo sync -q -c -j4 --no-tags --no-clone-bundle --optimized-fetch --force-sync --fail-fast $(cat "$b")
             while read -r p; do
+              revision=$(git -C "$p" rev-parse HEAD)
+              printf '%s %s\n' "$p" "$revision" >> /aosp/revisions.txt
               grep -qxF "$p" /aosp/patched.txt && continue
               name=$(awk -F' : ' -v p="$p" '$1 == p {print $2; exit}' /aosp/projects.txt)
               rm -rf "$p/.git" ".repo/projects/$p.git" ".repo/project-objects/$name.git"
@@ -216,7 +235,7 @@ jobs:
           # Leave ~20 min for reporting and cleanup. timeout 0 disables the limit.
           budget=$(( 338 * 60 - (t0 - JOB_START) ))
           if (( budget <= 0 )); then
-            echo "::error::No time left for the build"
+            echo "::error::No time left for the build" | tee -a /aosp/build.log
             exit 1
           fi
           echo "build budget: $((budget / 60)) min, jobs: $BUILD_JOBS" | tee -a /aosp/build.log
@@ -230,18 +249,8 @@ jobs:
           export GOMEMLIMIT="$((ram_mb - 2048))MiB"
           # Blueprint deliberately starts the builder with env -i. Set the
           # GC target there too, including on Go versions before GOMEMLIMIT.
-          python3 - <<'PY' | tee -a /aosp/build.log
-          import os
-          from pathlib import Path
-          source = Path(os.environ["SRC"]) / "build/blueprint/bootstrap/bootstrap.go"
-          text = source.read_text()
-          old = 'env -i $env "$$BUILDER"'
-          if text.count(old) != 1:
-              raise SystemExit("Unexpected Blueprint launcher, check the pinned AOSP revision")
-          settings = "GOGC=20 GOMAXPROCS={GOMAXPROCS} GOMEMLIMIT={GOMEMLIMIT}".format(**os.environ)
-          source.write_text(text.replace(old, 'env -i $env ' + settings + ' "$$BUILDER"'))
-          print("Soong launcher:", settings)
-          PY
+          python3 .github/actions/rom-monitor/tune.py | tee -a /aosp/build.log
+          echo "$((JOB_START + 338 * 60))" > "$RUNNER_TEMP/rom-monitor/deadline"
           echo "cpu=$cpu_limit ram=${ram_mb}MiB" | tee -a /aosp/build.log
           container="rom-build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           echo "$container" > "$RUNNER_TEMP/rom-monitor/container"
@@ -249,18 +258,21 @@ jobs:
           rc=0
           timeout --signal=INT --kill-after=120 "$budget" docker run --name "$container" \
             --cpus "$cpu_limit" --memory "${ram_mb}m" --memory-swap "$((ram_mb + 18432))m" \
-            -e GOMAXPROCS -e GOMEMLIMIT \
+            -e GOMAXPROCS -e GOMEMLIMIT -e NINJA_HIGHMEM_NUM_JOBS=1 \
+            -e ROM_PARTITION -e BUILD_NUMBER -e BUILD_DATETIME \
             -u "$(id -u):$(id -g)" -e HOME=/tmp -e USER=ci -e LUNCH_TARGET -e BUILD_JOBS \
             -v /aosp:/aosp -w "$SRC" aosp-builder \
-            bash -c 'source build/envsetup.sh && lunch "$LUNCH_TARGET" && m -j"$BUILD_JOBS"' \
+            bash -c 'source build/envsetup.sh && lunch "$LUNCH_TARGET" && m -j"$BUILD_JOBS" "${ROM_PARTITION}image"' \
             >> /aosp/build.log 2>&1 || rc=$?
           docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' \
             "$container" | tee -a /aosp/build.log || true
           echo "docker result=$rc" | tee -a /aosp/build.log
-          if (( rc == 124 || rc == 130 || (rc == 137 && $(date +%s) - t0 >= budget) )); then
+          if (( (rc == 124 || rc == 130 || rc == 137) && $(date +%s) - t0 >= budget )); then
             echo "::warning::Build time budget reached. Check container OOM status and last Ninja step." | tee -a /aosp/build.log
           fi
-          if (( rc == 0 )) && [[ "$LUNCH_TARGET" == avm_arm64-userdebug ]]; then
+          echo "BUILD_RC=$rc" >> "$GITHUB_ENV"
+          echo "BUILD_MIN=$(( ($(date +%s) - t0) / 60 ))" >> "$GITHUB_ENV"
+          if (( rc == 0 )) && [[ "$LUNCH_TARGET" == avm_arm64-userdebug && "$ROM_PARTITION" == vendor ]]; then
             vendor="$SRC/out/target/product/avm_arm64/vendor/bin"
             test -x "$vendor/avm_hw_probe"
             for hal in sensors gnss health vibrator; do
@@ -273,9 +285,23 @@ jobs:
           if (( rc == 0 )); then
             find "$SRC/out/target/product" -maxdepth 2 -name '*.img' -printf '%P %s bytes\n' | tee /aosp/images.log
           fi
-          echo "BUILD_RC=$rc" >> "$GITHUB_ENV"
-          echo "BUILD_MIN=$(( ($(date +%s) - t0) / 60 ))" >> "$GITHUB_ENV"
           exit "$rc"
+
+      - name: Stage and checksum the requested partition only
+        if: inputs.build
+        run: |
+          set -euo pipefail
+          bash .github/actions/rom-monitor/stage.sh "$SRC/out/target/product" /aosp/revisions.txt /aosp/image
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.build
+        with:
+          name: partition-${{ matrix.partition }}-${{ github.run_id }}
+          path: /aosp/image/
+          compression-level: 1
+          if-no-files-found: error
+          overwrite: true
+          retention-days: 2
 
       - name: Collect diagnostics before the disk usage report
         if: always()
@@ -286,42 +312,85 @@ jobs:
           for f in /aosp/{sync,patch,build,images}.log /aosp/projects.txt "$monitor"/*.log; do
             if [[ -f "$f" ]]; then cp "$f" /tmp/report/; fi
           done
+          python3 .github/actions/rom-monitor/diagnose.py
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: rom-spike-logs-${{ github.run_id }}-${{ github.run_attempt }}
+          name: rom-spike-logs-${{ matrix.partition }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: /tmp/report/
           retention-days: 14
 
-      # Only this audited spike target has known manifest metadata.
-      - name: Verify and retain the experimental Slot package
-        if: success() && inputs.build && (inputs.lunch_target == 'redroid_arm64_only-userdebug' || inputs.lunch_target == 'avm_arm64-userdebug') && startsWith(inputs.aosp_tag, 'android-13.')
-        uses: ./.github/actions/package-rom
-        with:
-          products: /aosp/src/out/target/product
-          output: /aosp/slot-package
-          name: avm-test-api33-arm64-${{ inputs.lunch_target }}
-          label: AVM experimental Android 13 arm64
-
       - name: Report
         if: always()
+        continue-on-error: true
+        timeout-minutes: 4
         run: |
           set +e
           progress=$(grep -oE '\[ *[0-9]+% [0-9]+/[0-9]+' /aosp/build.log 2>/dev/null | tail -1)
           {
             echo "## Build"
-            echo "- exit code: ${BUILD_RC:-not run} (124/130 = stopped by the time budget)"
+            echo "- exit code: ${BUILD_RC:-not run}"
             echo "- ran for: ${BUILD_MIN:-0} min"
             echo "- last progress: ${progress:-none}"
             echo "## Disk at the end"; echo '```'; df -h /aosp; echo '```'
-            echo "### Largest top-level source dirs (apparent size)"; echo '```'
-            (cd "$SRC" 2>/dev/null && du -s --apparent-size -BG -- */ .repo 2>/dev/null | sort -rn | head -15)
-            echo '```'
-            echo "### Largest dirs two levels down"; echo '```'
-            (cd "$SRC" 2>/dev/null && du -s --apparent-size -BG -- */*/ 2>/dev/null | sort -rn | head -25)
-            echo '```'
-            echo "### Compression"; echo '```'; sudo compsize -x /aosp 2>/dev/null | head -8; echo '```'
             echo "## Last build log lines"; echo '```'; tail -40 /aosp/build.log 2>/dev/null; echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
           exit 0
+
+  package:
+    needs: spike
+    if: inputs.build && startsWith(inputs.aosp_tag, 'android-13.')
+    runs-on: ubuntu-24.04
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions
+            rom
+      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
+        with:
+          pattern: partition-*-${{ github.run_id }}
+          path: images
+          merge-multiple: true
+      - name: Verify both image digests and matching source revisions
+        run: |
+          bash .github/actions/rom-monitor/assemble.sh images products
+          sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* /etc/apt/sources.list.d/azure-cli.*
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y -qq e2fsprogs android-sdk-libsparse-utils
+      - name: Verify and retain the experimental Slot package
+        uses: ./.github/actions/package-rom
+        with:
+          products: products
+          output: slot-package
+          name: avm-test-api33-arm64-${{ inputs.lunch_target }}
+          label: AVM experimental Android 13 arm64
+
+  failure-summary:
+    needs: [spike, package]
+    if: failure()
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    permissions:
+      actions: read
+      checks: read
+    steps:
+      - name: Check runner annotations outside the failed job
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          jobs="repos/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID/jobs"
+          gh api "$jobs" --jq '.jobs[] | select(.conclusion == "failure" or .conclusion == "timed_out") | [.id,.conclusion,.check_run_url] | @tsv' > failed.tsv
+          while read -r id conclusion url; do
+            reason="see job diagnostics"
+            if [[ "$conclusion" == timed_out ]]; then
+              reason="job timeout"
+            elif gh api "repos/$GITHUB_REPOSITORY/check-runs/${url##*/}/annotations" --jq '.[].message' | grep -i 'lost communication' >/dev/null; then
+              reason="runner disconnected, underlying cause unknown"
+            fi
+            echo "- Job $id ($conclusion): $reason" >> "$GITHUB_STEP_SUMMARY"
+          done < failed.tsv

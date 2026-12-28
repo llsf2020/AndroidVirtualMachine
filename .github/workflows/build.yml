@@ -96,6 +96,7 @@ jobs:
             run: |
               sh rom/agent/test/run_tests.sh
               bash rom/device/test.sh
+              bash .github/actions/rom-monitor/test.sh
               python3 -m py_compile rom/package_vrom.py scripts/generate_manifest.py
               python3 rom/test_package_slot.py
               python3 rom/test_package_slot.py --fixture "$RUNNER_TEMP/fixture-products"
