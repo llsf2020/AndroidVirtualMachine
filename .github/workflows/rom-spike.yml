@@ -20,6 +20,15 @@ on:
         type: choice
         options: [avm_arm64-userdebug, redroid_arm64_only-userdebug]
         default: avm_arm64-userdebug
+      reuse_vendor:
+        description: Trusted main ROM run ID providing vendor.img (optional)
+        type: string
+      reuse_system:
+        description: Trusted main ROM run ID providing system.img (optional)
+        type: string
+      resume_run:
+        description: Same-commit run ID with checkpoints for unfinished partitions (optional)
+        type: string
       build_jobs:
         description: Parallel Ninja jobs (Soong graph generation stays single-threaded)
         type: choice
@@ -32,6 +41,7 @@ on:
 
 permissions:
   contents: read
+  actions: read
 
 env:
   # Pinned third-party inputs (D-005). The redroid device/vendor repos follow
@@ -46,20 +56,48 @@ jobs:
     runs-on: ubuntu-24.04
     outputs:
       epoch: ${{ steps.clock.outputs.epoch }}
+      number: ${{ steps.clock.outputs.number }}
+      partitions: ${{ steps.clock.outputs.partitions }}
+      revisions: ${{ steps.clock.outputs.revisions }}
     steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          fetch-depth: 0
+          sparse-checkout: .github/actions/rom-monitor
       - id: clock
-        run: echo "epoch=$(date +%s)" >> "$GITHUB_OUTPUT"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BUILD: ${{ inputs.build }}
+          TARGET: ${{ inputs.lunch_target }}
+          REUSE_VENDOR: ${{ inputs.reuse_vendor }}
+          REUSE_SYSTEM: ${{ inputs.reuse_system }}
+          RESUME_RUN: ${{ inputs.resume_run }}
+        run: python3 .github/actions/rom-monitor/reuse.py
+
+      - name: Keep build identity for a later continuation
+        if: inputs.build
+        run: echo "${{ steps.clock.outputs.number }} ${{ steps.clock.outputs.epoch }}" > identity
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: inputs.build
+        with:
+          name: identity-${{ github.run_id }}
+          path: identity
+          overwrite: true
+          retention-days: 3
 
   spike:
     needs: prepare
+    if: ${{ !inputs.reuse_system || !inputs.reuse_vendor }}
     strategy:
       fail-fast: false
       matrix:
-        partition: ${{ fromJSON(inputs.build && '["system","vendor"]' || '["sync"]') }}
+        partition: ${{ fromJSON(needs.prepare.outputs.partitions) }}
     env:
+      ROM_TARGET: ${{ inputs.lunch_target }}
       ROM_PARTITION: ${{ matrix.partition }}
       BUILD_DATETIME: ${{ needs.prepare.outputs.epoch }}
-      BUILD_NUMBER: ${{ github.run_id }}
+      BUILD_NUMBER: ${{ needs.prepare.outputs.number }}
     runs-on: ubuntu-24.04
     timeout-minutes: 358
     steps:
@@ -167,8 +205,7 @@ jobs:
             --git-lfs --depth=1 -b "${{ inputs.aosp_tag }}"
           git clone -q https://github.com/remote-android/local_manifests.git .repo/local_manifests \
             -b "${{ inputs.redroid_branch }}"
-          git -C .repo/local_manifests checkout -q "$LOCAL_MANIFESTS_SHA" || \
-            echo "::warning::local_manifests pin not on branch ${{ inputs.redroid_branch }}; using branch head"
+          git -C .repo/local_manifests checkout -q "$LOCAL_MANIFESTS_SHA"
           # "path : name" per project. A full sync keeps every object store AND
           # every checkout at once (run 1 hit ENOSPC); in batches, the objects of
           # all but the patched projects go as soon as their checkout exists.
@@ -190,6 +227,17 @@ jobs:
             echo "$(basename "$b"): $(df -h /aosp | awk 'NR==2{print $3" used, "$4" free"}')"
           done
           echo "SYNC_MIN=$(( ($(date +%s) - t0) / 60 ))" >> "$GITHUB_ENV"
+
+      - name: Verify source identity before compiling
+        env:
+          EXPECTED: ${{ needs.prepare.outputs.revisions }}
+        run: |
+          actual=$(LC_ALL=C sort /aosp/revisions.txt | sha256sum | cut -d" " -f1)
+          if [[ -n "$EXPECTED" && "$EXPECTED" != "$actual" ]]; then
+            echo "::error::Partition uses a different source manifest"
+            exit 1
+          fi
+          echo "REVISION_HASH=$actual" >> "$GITHUB_ENV"
 
       - name: Apply redroid patches
         run: |
@@ -214,26 +262,52 @@ jobs:
             echo '```'; sudo compsize -x "$SRC" 2>/dev/null | head -8; echo '```'
           } | tee -a "$GITHUB_STEP_SUMMARY"
 
+      - name: Restore recent C/C++ compiler results
+        if: inputs.build
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830 # v4
+        continue-on-error: true
+        with:
+          path: /aosp/ccache
+          key: cc-v1-${{ inputs.lunch_target }}-${{ matrix.partition }}-${{ github.run_id }}-${{ github.run_attempt }}
+          restore-keys: |
+            cc-v1-${{ inputs.lunch_target }}-${{ matrix.partition }}-
+
+      - name: Restore only the requested Ninja checkpoint
+        if: inputs.resume_run != ''
+        uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
+        with:
+          path: /aosp/checkpoint
+          key: ninja-v1-${{ github.sha }}-${{ matrix.partition }}-${{ inputs.resume_run }}-latest
+          restore-keys: |
+            ninja-v1-${{ github.sha }}-${{ matrix.partition }}-${{ inputs.resume_run }}-
+          fail-on-cache-miss: true
+
+      - name: Verify checkpoint before restoring completed objects
+        if: inputs.resume_run != ''
+        run: python3 .github/actions/rom-monitor/checkpoint.py restore
+
       - name: Build (stops before the job limit)
+        id: compile
         if: inputs.build
         env:
           BUILD_JOBS: ${{ inputs.build_jobs }}
           LUNCH_TARGET: ${{ inputs.lunch_target }}
         run: |
           set -euo pipefail
+          mkdir -p /aosp/ccache
           cat > /aosp/Dockerfile <<'EOF'
           FROM ubuntu:22.04
           ENV DEBIAN_FRONTEND=noninteractive
           RUN apt-get update -qq && apt-get install -y -qq git-core gnupg flex bison build-essential \
               zip curl zlib1g-dev libc6-dev-i386 libncurses5 lib32ncurses5-dev x11proto-core-dev \
               libx11-dev lib32z1-dev libgl1-mesa-dev libxml2-utils xsltproc unzip fontconfig \
-              python3 python-is-python3 rsync bc cpio openssl libssl-dev procps >/dev/null
+              ccache python3 python-is-python3 rsync bc cpio openssl libssl-dev procps >/dev/null
           EOF
           # No COPY instructions. Keep the AOSP source out of the Docker context.
           docker build -t aosp-builder - < /aosp/Dockerfile 2>&1 | tee /aosp/build.log
           t0=$(date +%s)
-          # Leave ~20 min for reporting and cleanup. timeout 0 disables the limit.
-          budget=$(( 338 * 60 - (t0 - JOB_START) ))
+          # Reserve 33 min for cache, diagnostics and upload. timeout 0 disables the limit.
+          budget=$(( 325 * 60 - (t0 - JOB_START) ))
           if (( budget <= 0 )); then
             echo "::error::No time left for the build" | tee -a /aosp/build.log
             exit 1
@@ -250,7 +324,7 @@ jobs:
           # Blueprint deliberately starts the builder with env -i. Set the
           # GC target there too, including on Go versions before GOMEMLIMIT.
           python3 .github/actions/rom-monitor/tune.py | tee -a /aosp/build.log
-          echo "$((JOB_START + 338 * 60))" > "$RUNNER_TEMP/rom-monitor/deadline"
+          echo "$((JOB_START + 325 * 60))" > "$RUNNER_TEMP/rom-monitor/deadline"
           echo "cpu=$cpu_limit ram=${ram_mb}MiB" | tee -a /aosp/build.log
           container="rom-build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           echo "$container" > "$RUNNER_TEMP/rom-monitor/container"
@@ -259,10 +333,11 @@ jobs:
           timeout --signal=INT --kill-after=120 "$budget" docker run --name "$container" \
             --cpus "$cpu_limit" --memory "${ram_mb}m" --memory-swap "$((ram_mb + 18432))m" \
             -e GOMAXPROCS -e GOMEMLIMIT -e NINJA_HIGHMEM_NUM_JOBS=1 \
+            -e CC_WRAPPER=/usr/bin/ccache -e USE_CCACHE=true -e CCACHE_DIR=/aosp/ccache -e CCACHE_COMPILERCHECK=content \
             -e ROM_PARTITION -e BUILD_NUMBER -e BUILD_DATETIME \
             -u "$(id -u):$(id -g)" -e HOME=/tmp -e USER=ci -e LUNCH_TARGET -e BUILD_JOBS \
             -v /aosp:/aosp -w "$SRC" aosp-builder \
-            bash -c 'source build/envsetup.sh && lunch "$LUNCH_TARGET" && m -j"$BUILD_JOBS" "${ROM_PARTITION}image"' \
+            bash -c 'ccache -M 1500M && ccache -z && source build/envsetup.sh && lunch "$LUNCH_TARGET" && m -j"$BUILD_JOBS" "${ROM_PARTITION}image"' \
             >> /aosp/build.log 2>&1 || rc=$?
           docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' \
             "$container" | tee -a /aosp/build.log || true
@@ -321,6 +396,42 @@ jobs:
           path: /tmp/report/
           retention-days: 14
 
+      - name: Record cache hits and intermediate sizes
+        if: always() && steps.compile.outcome != 'skipped'
+        timeout-minutes: 3
+        continue-on-error: true
+        run: |
+          {
+            echo '### Compiler cache and intermediates'
+            echo '```'
+            docker run --rm -u "$(id -u):$(id -g)" -e HOME=/tmp -e CCACHE_DIR=/aosp/ccache -v /aosp:/aosp aosp-builder ccache -s
+            du -sh /aosp/ccache "$SRC/out" "$SRC/out/soong/.intermediates"
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Save completed Ninja outputs after a failed or timed-out build
+        id: checkpoint
+        if: failure() && steps.compile.outcome == 'failure'
+        timeout-minutes: 5
+        run: python3 .github/actions/rom-monitor/checkpoint.py save
+
+      - name: Persist the partial build for resume_run
+        if: failure() && steps.checkpoint.outcome == 'success'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        timeout-minutes: 10
+        with:
+          path: /aosp/checkpoint
+          key: ninja-v1-${{ github.sha }}-${{ matrix.partition }}-${{ github.run_id }}-${{ github.run_attempt }}
+
+      - name: Persist compiler results even after build failure
+        if: always() && inputs.build && steps.compile.outcome != 'skipped'
+        uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
+        timeout-minutes: 7
+        continue-on-error: true
+        with:
+          path: /aosp/ccache
+          key: cc-v1-${{ inputs.lunch_target }}-${{ matrix.partition }}-${{ github.run_id }}-${{ github.run_attempt }}
+
       - name: Report
         if: always()
         continue-on-error: true
@@ -339,8 +450,11 @@ jobs:
           exit 0
 
   package:
-    needs: spike
-    if: inputs.build && startsWith(inputs.aosp_tag, 'android-13.')
+    needs: [prepare, spike]
+    if: >-
+      !cancelled() && inputs.build && needs.prepare.result == 'success' &&
+      (needs.spike.result == 'success' || (needs.spike.result == 'skipped' && inputs.reuse_system != '' && inputs.reuse_vendor != '')) &&
+      startsWith(inputs.aosp_tag, 'android-13.')
     runs-on: ubuntu-24.04
     timeout-minutes: 40
     steps:
@@ -350,11 +464,20 @@ jobs:
           sparse-checkout: |
             .github/actions
             rom
-      - uses: actions/download-artifact@634f93cb2916e3fdff6788551b99b062d0335ce0 # v5
-        with:
-          pattern: partition-*-${{ github.run_id }}
-          path: images
-          merge-multiple: true
+      - name: Download the exact partition artifacts
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SYSTEM_RUN: ${{ inputs.reuse_system || github.run_id }}
+          VENDOR_RUN: ${{ inputs.reuse_vendor || github.run_id }}
+        run: |
+          set -euo pipefail
+          for part in system vendor; do
+            run=$SYSTEM_RUN
+            if [[ "$part" == vendor ]]; then run=$VENDOR_RUN; fi
+            gh run download "$run" -n "partition-$part-$run" -D "$part"
+            mkdir -p images
+            mv "$part/$part".{img,source,sha256} images/
+          done
       - name: Verify both image digests and matching source revisions
         run: |
           bash .github/actions/rom-monitor/assemble.sh images products

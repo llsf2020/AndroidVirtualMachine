@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 set -euo pipefail
 cd "$(dirname "$0")"
+python3 -B test_reuse.py
 python3 -B - <<'PY'
 from diagnose import classify
 from tune import CONTEXT, DECL, JAVA_POOL, POOL, JVM_RULES, limit_jvm
