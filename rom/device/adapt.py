@@ -27,8 +27,10 @@ def apply(root):
     sensors, gnss, health, vibrator = [root / name / "aidl/default"
                                         for name in ("sensors", "gnss", "health", "vibrator")]
     link = '"libavm_guest_bridge",'
+    # The service links the implementation archive. Include bridge objects
+    # in that archive so every final consumer can resolve avm::latest.
     replace(sensors / "Android.bp", 'name: "libsensorsexampleimpl",',
-            'name: "libsensorsexampleimpl",\n    static_libs: [' + link + '],')
+            'name: "libsensorsexampleimpl",\n    whole_static_libs: [' + link + '],')
     headers = sensors / "include/sensors-impl"
     for unused in ("AmbientTempSensor", "PressureSensor", "RelativeHumiditySensor", "HingeAngleSensor"):
         replace(headers / "Sensors.h", f"        AddSensor<{unused}>();\n", "")
