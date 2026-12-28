@@ -105,6 +105,11 @@ Update this file in the same commit as the work it describes.
         over the v5 helper pipes and guest socket. Guest HALs and physical
         device verification are pending.
 - [ ] Device profiles (DESIGN §4).
+  - [x] Per-slot AVM display and model presets. Adaptive retains the
+        existing resolution preference and ROM identity. Fixed profiles
+        apply at next boot and never change hardware-sharing permissions.
+  - [ ] Verify the properties on a booted guest and align the device
+        tree, build properties and available HALs with the selected model.
 
 ## Phase 3 and later
 

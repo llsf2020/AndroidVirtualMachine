@@ -304,6 +304,7 @@ def main():
     check(not ok and "outside" in text, "start outside base refused: " + text)
 
     print("[boot]")
+    check(not h.call("start", name, inst, "profile=unknown")[0], "reject unknown device profile")
     ok, text = h.call("start", name, inst, "width=640", "height=480", "dpi=240", "refresh=90", "ram_mb=1536")
     check(ok, "start: " + text)
     check(h.wait_state(name, "running") is not None, "reaches running")
@@ -333,6 +334,7 @@ def main():
     check("mount none /data/media /mnt/user/0/emulated bind rec\n" in rc, "storage binds")
     check(read(os.path.join(R, "vendor/lib64/hw/gralloc.default.so")) == "gralloc\n" and
           read(os.path.join(R, "vendor/lib64/hw/gralloc.default_real.so")) == "default gralloc\n", "gralloc shim installed")
+    check("ro.product.model=" not in read(os.path.join(R, "vendor/waydroid.prop")), "adaptive preserves ROM identity")
     check("ro.sf.lcd_density=240" in read(os.path.join(R, "vendor/waydroid.prop")), "waydroid.prop density")
     check("<op n=\"24\"" in read(os.path.join(W, "data/system/appops.xml")), "appops seeded")
     for d in ("data/misc/ethernet", "data/misc/apexdata/com.android.tethering/misc/ethernet"):
@@ -517,9 +519,21 @@ def main():
     ok, _ = h.call("stop", name64)
     check(ok, "stop the 64-bit instance")
 
+    print("[profile change]")
+    ok, _ = h.call("start", name, inst, "profile=TABLET", "width=1200", "height=1920", "dpi=240")
+    check(ok and h.wait_state(name, "running") is not None, "tablet boot")
+    check("ro.product.model=AVM Tablet" in read(os.path.join(R, "vendor/waydroid.prop")), "tablet model")
+    check(h.call("stop", name)[0], "stop tablet")
+    ok, _ = h.call("start", name, inst, "profile=ADAPTIVE")
+    check(ok and h.wait_state(name, "running") is not None, "restore adaptive")
+    check("ro.product.model=" not in read(os.path.join(R, "vendor/waydroid.prop")), "clear previous profile")
+    check(h.call("stop", name)[0], "stop adaptive")
+
     print("[quit]")
-    ok, _ = h.call("start", name, inst)
+    ok, _ = h.call("start", name, inst, "profile=COMPACT", "width=720", "height=1440", "dpi=320")
     check(ok and h.wait_state(name, "running") is not None, "start again")
+    props = read(os.path.join(R, "vendor/waydroid.prop"))
+    check("ro.product.model=AVM Compact\n" in props and "ro.sf.lcd_density=320\n" in props, "fixed profile on restart")
     orphan = int(read(os.path.join(W, "orphan.pid")).strip() or 0)
     h.call("quit")
     h.p.wait(timeout=20)

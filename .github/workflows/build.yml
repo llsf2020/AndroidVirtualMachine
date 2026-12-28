@@ -99,9 +99,21 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install packages
-        # The runner image's packages.microsoft.com source intermittently answers 403; we need nothing from it.
+        env:
+          PACKAGES: ${{ matrix.packages }}
         run: |
+          # Avoid mirror requests when this suite's dependencies are already installed.
+          missing=()
+          for package in gcc-14 g++-14 $PACKAGES; do
+            if [[ "$(dpkg-query -W -f='${Status}' "$package" 2>/dev/null || true)" != "install ok installed" ]]; then
+              missing+=("$package")
+            fi
+          done
+          if (( ${#missing[@]} == 0 )); then exit 0; fi
+          # The runner's Microsoft source intermittently answers 403.
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* /etc/apt/sources.list.d/azure-cli.*
-          sudo apt-get update -qq && sudo apt-get install -y -qq gcc-14 g++-14 ${{ matrix.packages }}
+          opts=(-o Acquire::Retries=3 -o Acquire::http::Timeout=20 -o Acquire::https::Timeout=20)
+          sudo apt-get "${opts[@]}" update -qq
+          sudo apt-get "${opts[@]}" install -y -qq "${missing[@]}"
       - name: Run ${{ matrix.suite }} tests
         run: ${{ matrix.run }}

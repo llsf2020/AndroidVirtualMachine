@@ -16,6 +16,7 @@ struct InstanceConfig {
     int width = 720;
     int height = 1440;
     int dpi = 320;
+    std::string model;  // empty preserves the ROM defaults
     int refresh_hz = 60;         // the guest display's frame rate
     int ram_mb = 0;              // vine_lmkd's budget for the guest's apps, 0: none
     int boot_timeout_s = 900;    // first boots compile every app

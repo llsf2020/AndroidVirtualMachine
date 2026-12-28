@@ -6,6 +6,20 @@ import org.androidvirtualmachine.data.models.ScreenFit
 import org.junit.Test
 
 class DisplayPlannerTest {
+    @Test
+    fun `profile fallbacks keep the ROM defaults and fixed sizes are aligned`() {
+        assertThat(DeviceProfile.fromName(null).display).isNull()
+        assertThat(DeviceProfile.fromName("obsolete")).isEqualTo(DeviceProfile.ADAPTIVE)
+        for (profile in DeviceProfile.entries) {
+            assertThat(DeviceProfile.fromName(profile.name)).isEqualTo(profile)
+            val screen = profile.display ?: continue
+            assertThat(screen.width % 8).isEqualTo(0)
+            assertThat(screen.height % 8).isEqualTo(0)
+            assertThat(screen.width).isLessThan(screen.height)
+            assertThat(screen.dpi).isIn(80..960)
+        }
+    }
+
     private fun ratio(p: DisplayPlan) = p.width.toDouble() / p.height
 
     @Test

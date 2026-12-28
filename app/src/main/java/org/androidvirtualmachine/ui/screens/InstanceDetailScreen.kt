@@ -32,6 +32,8 @@ import org.androidvirtualmachine.data.models.GuestResolution
 import org.androidvirtualmachine.data.models.SlotId
 import org.androidvirtualmachine.data.models.VMInstance
 import org.androidvirtualmachine.data.models.VMStatus
+import org.androidvirtualmachine.domain.DeviceProfile
+import org.androidvirtualmachine.domain.HardwareSettings
 import org.androidvirtualmachine.domain.StorageSizing
 import org.androidvirtualmachine.helper.SnapshotInfo
 import org.androidvirtualmachine.ui.viewmodel.InstanceDetailViewModel
@@ -236,6 +238,27 @@ private fun DisplaySection(
 ) {
     Column {
         Text("Display", style = MaterialTheme.typography.titleSmall)
+        val context = LocalContext.current
+        val slot = SlotId.number(instance.id) != null
+        var profile by remember(instance.id) {
+            mutableStateOf(if (slot) HardwareSettings.profile(context, instance.id) else DeviceProfile.ADAPTIVE)
+        }
+        if (slot) {
+            ChoiceSettingsItem(
+                icon = Icons.Outlined.HighQuality,
+                title = "Device profile",
+                options = DeviceProfile.entries,
+                selected = profile,
+                label = { it.label },
+                description = { option ->
+                    option.display?.let { "${it.width} × ${it.height} · ${it.dpi} dpi" } ?: "Use the instance resolution and ROM model"
+                },
+                onSelect = {
+                    HardwareSettings.setProfile(context, instance.id, it)
+                    profile = it
+                },
+            )
+        }
         ChoiceSettingsItem(
             icon = Icons.Outlined.Speed,
             title = "Frame rate",
@@ -251,18 +274,23 @@ private fun DisplaySection(
             },
             onSelect = onRefreshHz,
         )
-        val resolutions = listOf<GuestResolution?>(null) + GuestResolution.entries
-        ChoiceSettingsItem(
-            icon = Icons.Outlined.HighQuality,
-            title = "Resolution",
-            options = resolutions,
-            selected = instance.resolution?.let(GuestResolution::fromName),
-            label = { it?.label ?: "App setting (${appResolution.label})" },
-            description = { it?.description ?: "Follows the resolution in Settings" },
-            onSelect = onResolution,
-        )
+        val fixed = profile.display
+        if (fixed != null) {
+            DetailRow("Display size", "${fixed.width} × ${fixed.height} · ${fixed.dpi} dpi")
+        } else {
+            val resolutions = listOf<GuestResolution?>(null) + GuestResolution.entries
+            ChoiceSettingsItem(
+                icon = Icons.Outlined.HighQuality,
+                title = "Resolution",
+                options = resolutions,
+                selected = instance.resolution?.let(GuestResolution::fromName),
+                label = { it?.label ?: "App setting (${appResolution.label})" },
+                description = { it?.description ?: "Follows the resolution in Settings" },
+                onSelect = onResolution,
+            )
+        }
         Text(
-            "Frame rate and resolution apply the next time the instance starts.",
+            "Display changes apply the next time the instance starts.",
             style = MaterialTheme.typography.bodySmall,
             color = MaterialTheme.colorScheme.onSurfaceVariant,
         )

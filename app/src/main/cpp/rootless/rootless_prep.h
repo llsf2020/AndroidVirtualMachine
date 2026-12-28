@@ -27,6 +27,7 @@ Layout layout_for(const std::string& instance_path);
 struct PrepOptions {
     std::string lib_dir;    // where libvine_lmkd.so and libvine_hal_service.so are
     int dpi = 320;
+    std::string model;  // empty preserves the ROM defaults
     bool host_has_32bit = false;
     bool gpu = false;       // render through vine_kumquat (gfxstream)
     int ram_mb = 0;         // vine_lmkd's budget for the guest's apps, 0: none

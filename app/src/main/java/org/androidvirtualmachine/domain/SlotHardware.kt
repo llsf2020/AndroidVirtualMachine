@@ -43,8 +43,14 @@ object HardwareSettings {
         prefs(context).edit().putString("$id.$source", mode.name).apply()
     }
 
+    fun profile(context: Context, id: String): DeviceProfile = DeviceProfile.fromName(prefs(context).getString("$id.profile", null))
+
+    fun setProfile(context: Context, id: String, profile: DeviceProfile) {
+        prefs(context).edit().putString("$id.profile", profile.name).apply()
+    }
+
     fun clear(context: Context, id: String) {
-        val editor = prefs(context).edit()
+        val editor = prefs(context).edit().remove("$id.profile")
         HardwareSource.entries.forEach { editor.remove("$id.$it") }
         editor.apply()
     }

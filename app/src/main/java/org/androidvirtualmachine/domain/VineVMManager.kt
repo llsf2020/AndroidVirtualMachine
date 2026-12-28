@@ -225,7 +225,8 @@ class VineVMManager @Inject constructor(
         val needs32 = number == null && provisioner.readManifest(File(instance.storagePath)).isArm32Only && !hostSupports32bit
         val (screenW, screenH) = deviceScreenSize()
         val quality = instance.resolution?.let(GuestResolution::fromName) ?: prefs.guestResolution.first()
-        val plan = DisplayPlanner.plan(screenW, screenH, prefs.screenFit.first(), quality)
+        val profile = if (number == null) DeviceProfile.ADAPTIVE else HardwareSettings.profile(context, instance.id)
+        val plan = profile.display ?: DisplayPlanner.plan(screenW, screenH, prefs.screenFit.first(), quality)
         val reply = engine.request(
             "start",
             instance.id,
@@ -236,6 +237,7 @@ class VineVMManager @Inject constructor(
             "width=${plan.width}",
             "height=${plan.height}",
             "dpi=${plan.dpi}",
+            "profile=${profile.name}",
             "refresh=${instance.refreshHz}",
             "network=${if (prefs.guestNetwork.first()) "nat" else "none"}",
             "graphics=${if (number == null && prefs.gpuAcceleration.first()) "gfxstream" else "cpu"}",

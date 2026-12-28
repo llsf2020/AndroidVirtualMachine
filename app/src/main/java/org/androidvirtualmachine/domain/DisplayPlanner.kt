@@ -5,6 +5,20 @@ import org.androidvirtualmachine.data.models.ScreenFit
 
 data class DisplayPlan(val width: Int, val height: Int, val dpi: Int)
 
+// Fixed virtual devices use the same geometry on every host. The default
+// retains the instance's existing resolution and screen-fit choices.
+enum class DeviceProfile(val label: String, val display: DisplayPlan?) {
+    ADAPTIVE("Adaptive", null),
+    COMPACT("AVM Compact", DisplayPlan(720, 1440, 320)),
+    PHONE("AVM Phone", DisplayPlan(1080, 2400, 440)),
+    TABLET("AVM Tablet", DisplayPlan(1200, 1920, 240)),
+    ;
+
+    companion object {
+        fun fromName(name: String?): DeviceProfile = entries.firstOrNull { it.name == name } ?: ADAPTIVE
+    }
+}
+
 // Picks the size and density of the guest's screen from the phone's real screen
 object DisplayPlanner {
     private const val TARGET_DP_WIDTH = 392
