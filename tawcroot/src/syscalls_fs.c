@@ -2344,6 +2344,11 @@ static long linkat_empty_path(struct tawcroot_path_scratch *scratch,
 	if (e) return e;
 	if (tnew.is_root) return TAWC_ENOENT;
 
+	e = tawcroot_dac_check_create(tnew.fd, tnew.path);
+	if (e) return e;
+	e = tawcroot_dac_check_link(olddirfd, NULL, 0);
+	if (e) return e;
+
 	/* Same LATENT upgrade as handle_linkat: the host-path compares
 	 * below need the canonical store path only store_open derives. */
 	if (tawcroot_store_link_fd < 0 &&
@@ -2525,6 +2530,9 @@ static long linkat_impl(const tawcroot_syscall_args *args, ucontext_t *uc)
 	    tawcroot_linkstore_state() == TAWCROOT_STORE_LATENT)
 		(void)tawcroot_linkstore_latent_upgrade();
 
+	e1 = tawcroot_dac_check_link(told.fd, told.path, src_mode == TAWCROOT_PATH_FOLLOW);
+	if (e1) return e1;
+
 	if (tawcroot_store_link_fd >= 0) {
 		int  ready = tawcroot_linkstore_state()
 			     == TAWCROOT_STORE_READY;
@@ -2698,6 +2706,8 @@ static long do_renameat(int olddirfd, const char *oldpath,
 				? tawcroot_dac_check_delete(tnew.fd, tnew.path)
 				: tawcroot_dac_check_create(tnew.fd, tnew.path);
 		}
+		if (!de) de = tawcroot_dac_check_move(told.fd, told.path, tnew.fd, tnew.path,
+						      rflags & RENAME_EXCHANGE);
 		if (de) return de;
 	}
 

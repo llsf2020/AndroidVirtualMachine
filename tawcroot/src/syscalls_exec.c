@@ -306,8 +306,11 @@ static long do_execveat(struct exec_scratch *scratch, const tawcroot_syscall_arg
 		return execveat_path(scratch, guest_path, args);
 	}
 
-	if (guest_path[0] == 0 && !(flags & AT_EMPTY_PATH))
-		return TAWC_ENOENT;
+	if (guest_path[0] == 0) {
+		if (!(flags & AT_EMPTY_PATH)) return TAWC_ENOENT;
+		long de = tawcroot_dac_check_exec_fd(dirfd);
+		if (de) return de;
+	}
 
 	char *resolved = scratch->resolved;
 	long rn = tawcroot_fd_to_guest_abs(dirfd, resolved, sizeof scratch->resolved);

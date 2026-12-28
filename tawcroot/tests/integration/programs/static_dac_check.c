@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <sys/syscall.h>
 #include <sys/wait.h>
 #include <unistd.h>
 
@@ -139,6 +140,23 @@ static int as_app_b(void)
 	if (rename(at(1, "s/fb"), at(2, "b2/fb"))) FAIL(61);
 	/* link: the new name is a create in root's dir. */
 	errno = 0; fails(link(at(1, "pub/ro"), at(2, "pub/hl")), EACCES, "link pub/hl", 62);
+	/* The destination is writable. Source ownership or safe read/write
+	 * access is still required, including for an open descriptor. */
+	errno = 0; fails(link(at(1, "pub/ro"), at(2, "b2/ro")), EPERM, "link foreign ro", 78);
+	int fd = open(at(1, "pub/ro"), O_PATH);
+	if (fd < 0) FAIL(79);
+	errno = 0; fails(linkat(fd, "", AT_FDCWD, at(2, "b2/fd"), AT_EMPTY_PATH), EPERM, "link fd", 80);
+	errno = 0; fails(linkat(fd, "", AT_FDCWD, at(2, "pub/fd"), AT_EMPTY_PATH), EACCES, "link fd parent", 81);
+	close(fd);
+	if (link(at(1, "pub/wr"), at(2, "b2/shared"))) FAIL(82);
+	if (link(at(1, "b2/fb"), at(2, "b2/owned"))) FAIL(83);
+	/* Same parent does not change .., even for a non-writable directory. */
+	if (rename(at(1, "s/dir"), at(2, "s/moved"))) FAIL(84);
+	errno = 0; fails(rename(at(1, "s/moved"), at(2, "b2/moved")), EACCES, "move foreign dir", 85);
+	if (mkdir(at(1, "b2/mine"), 0700)) FAIL(86);
+	errno = 0; fails(syscall(SYS_renameat2, AT_FDCWD, at(1, "b2/mine"), AT_FDCWD,
+	                         at(2, "s/moved"), 2 /* RENAME_EXCHANGE */), EACCES, "exchange dirs", 87);
+	if (rename(at(1, "b2/mine"), at(2, "s/mine"))) FAIL(88);
 	/* utimensat: "now" with write permission yes, explicit times no. */
 	if (utimensat(AT_FDCWD, at(1, "pub/wr"), NULL, 0)) FAIL(63);
 	struct timespec ts[2] = { { 1, 0 }, { 1, 0 } };
@@ -150,6 +168,10 @@ static int as_app_b(void)
 	 * uid owns every file); the emulated rules must not. */
 	char *const no_args[] = { "x", NULL };
 	errno = 0; fails(execv(at(1, "pub/rootonly"), no_args), EACCES, "execv pub/rootonly", 67);
+	fd = open(at(1, "pub/rootonly"), O_PATH);
+	if (fd < 0) FAIL(89);
+	errno = 0; fails(syscall(SYS_execveat, fd, "", no_args, no_args, AT_EMPTY_PATH), EACCES, "exec fd", 90);
+	close(fd);
 	return 0;
 }
 
@@ -201,6 +223,7 @@ int main(int argc, char **argv)
 	make_dir("t", 01777, 0, 0, 70);
 	make_file("t/fa", 0644, APP_A, APP_A, 71);
 	make_dir("s", 0777, 0, 0, 72);
+	make_dir("s/dir", 0755, APP_A, APP_A, 91);
 	make_file("s/fa", 0644, APP_A, APP_A, 73);
 	make_file("s/fb", 0644, APP_B, APP_B, 74);
 	make_dir("b2", 0700, APP_B, APP_B, 75);

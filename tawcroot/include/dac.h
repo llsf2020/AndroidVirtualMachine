@@ -21,8 +21,8 @@
  * for "now"), execve/execveat by path (x on the leaf, search on the way).
  * Root (fsuid 0) bypasses read/write and search; execute needs any x
  * bit on a non-directory.
- * Not yet: fexecve on an fd, rename of a directory across parents (needs
- * w on the directory itself), protected_hardlinks for link(2) sources.
+ * Also check the original fd on execveat(AT_EMPTY_PATH), directory
+ * writes on cross-parent moves, and protected_hardlinks on link sources.
  */
 
 #pragma once
@@ -45,6 +45,12 @@ int  tawcroot_dac_on(void);
  * path translation produced. 0 = allowed (or nothing to decide: lookup
  * errors are left for the real syscall to report), TAWC_EACCES = denied. */
 long tawcroot_dac_check(int dirfd, const char *path, int want, int flags);
+
+long tawcroot_dac_check_exec_fd(int fd);
+/* A NULL path names the linkat AT_EMPTY_PATH source fd. */
+long tawcroot_dac_check_link(int fd, const char *path, int follow);
+long tawcroot_dac_check_move(int oldfd, const char *oldpath,
+                             int newfd, const char *newpath, int exchange);
 
 /* Creating `path` (mkdir, mknod, symlink, link, rename target): search on
  * the way, write + search on the parent. 0 or TAWC_EACCES. */

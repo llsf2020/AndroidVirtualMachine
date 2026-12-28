@@ -9,6 +9,7 @@
 #include "errno_neg.h"
 #include "identity.h"
 #include "io.h"
+#include "linkstore.h"
 #include "namespace.h"
 #include "owners.h"
 #include "path_scratch.h"
@@ -161,6 +162,80 @@ long tawcroot_dac_check(int dirfd, const char *path, int want, int flags)
 	/* Symlink permission bits mean nothing (O_PATH|O_NOFOLLOW, lstat-like). */
 	if (S_ISLNK(st.st_mode)) return 0;
 	return permitted(&w, &st, want) ? 0 : TAWC_EACCES;
+}
+
+static long fd_stat(int fd, struct stat *st)
+{
+	long rc = TAWC_RAW(TAWC_SYS_fstat, fd, (long)st, 0, 0, 0, 0);
+	if (!rc) tawcroot_owners_stat(st);
+	return rc;
+}
+
+long tawcroot_dac_check_exec_fd(int fd)
+{
+	if (!tawcroot_dac_on()) return 0;
+	struct stat st;
+	long rc = fd_stat(fd, &st);
+	if (rc) return rc;
+	struct who w;
+	who_init(&w, 0);
+	return permitted(&w, &st, TAWC_DAC_MAY_EXEC) ? 0 : TAWC_EACCES;
+}
+
+long tawcroot_dac_check_link(int fd, const char *path, int follow)
+{
+	if (!tawcroot_dac_on()) return 0;
+	struct who w;
+	who_init(&w, 0);
+	if (!w.uid) return 0;
+
+	struct stat st;
+	if (!path) {
+		long rc = fd_stat(fd, &st);
+		if (rc) return rc;
+	} else {
+		TAWCROOT_PATH_SCRATCH_AUTO(scratch);
+		struct walk wk;
+		long rc = walk_begin(&wk, &w, fd, path, scratch->buf[0]);
+		if (rc) return rc == WALK_DECIDED_ALLOW ? 0 : rc;
+		/* An emulated name is a symlink on the host. Check the
+		 * stored inode, preserving nofollow for genuine symlinks. */
+		char tok[TAWCROOT_LINK_TOKEN_MAX];
+		if (!follow && tawcroot_store_link_fd >= 0 &&
+		    tawcroot_link_leaf_token(fd, path, tok, sizeof tok) == 1) {
+			if (vstat(tawcroot_store_link_fd, tok, 0, &st)) return 0;
+		} else if (leaf_stat(&wk, follow, &st)) return 0;
+	}
+	if (w.uid == st.st_uid) return 0;
+	if (!S_ISREG(st.st_mode) || (st.st_mode & S_ISUID) ||
+	    ((st.st_mode & S_ISGID) && (st.st_mode & S_IXGRP))) return TAWC_EPERM;
+	return permitted(&w, &st, TAWC_DAC_MAY_READ | TAWC_DAC_MAY_WRITE) ? 0 : TAWC_EPERM;
+}
+
+/* Changing a directory's .. entry requires write permission on it.
+ * Compare parent inodes, since different dirfds can name the same parent. */
+long tawcroot_dac_check_move(int oldfd, const char *oldpath,
+                             int newfd, const char *newpath, int exchange)
+{
+	if (!tawcroot_dac_on()) return 0;
+	struct who w;
+	who_init(&w, 0);
+	if (!w.uid) return 0;
+	TAWCROOT_PATH_SCRATCH_AUTO(scratch);
+	struct walk wk;
+	struct stat a, b, leaf;
+	long rc = walk_begin(&wk, &w, oldfd, oldpath, scratch->buf[0]);
+	if (rc) return rc == WALK_DECIDED_ALLOW ? 0 : rc;
+	if (parent_stat(&wk, &a) || leaf_stat(&wk, 0, &leaf)) return 0;
+	int denied = S_ISDIR(leaf.st_mode) && !permitted(&w, &leaf, TAWC_DAC_MAY_WRITE);
+	if (!denied && !exchange) return 0;
+	rc = walk_begin(&wk, &w, newfd, newpath, scratch->buf[0]);
+	if (rc) return rc == WALK_DECIDED_ALLOW ? 0 : rc;
+	if (parent_stat(&wk, &b) || (a.st_dev == b.st_dev && a.st_ino == b.st_ino)) return 0;
+	if (denied) return TAWC_EACCES;
+	if (!leaf_stat(&wk, 0, &leaf) && S_ISDIR(leaf.st_mode) &&
+	    !permitted(&w, &leaf, TAWC_DAC_MAY_WRITE)) return TAWC_EACCES;
+	return 0;
 }
 
 long tawcroot_dac_check_create(int dirfd, const char *path)

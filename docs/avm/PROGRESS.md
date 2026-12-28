@@ -77,8 +77,8 @@ Update this file in the same commit as the work it describes.
         (open O_DIRECTORY needs r).
   - [x] step 2b: execve/execveat by path (x, search on the way), link
         (new name), utimensat (owner, or w for "now"; both-OMIT untouched)
-  - [ ] later: fexecve on an fd, rename of a directory across parents,
-        protected_hardlinks
+  - [x] Check execveat by fd, cross-parent directory moves (including
+        exchange), and protected hardlink sources by path and fd.
   - [ ] step 3: turn on in the app's rootless engine after a device boot
 - [x] Slot APK design: process model, IPC, instance ↔ slot assignment
       ([SLOTS.md](SLOTS.md)).
