@@ -1,0 +1,17 @@
+cc_library_static {
+    name: "libavm_guest_bridge",
+    vendor: true,
+    srcs: ["bridge.cpp"],
+    export_include_dirs: ["."],
+    cpp_std: "c++17",
+    cflags: ["-Wall", "-Wextra", "-Werror"],
+}
+
+cc_binary {
+    name: "avm_hw_probe",
+    vendor: true,
+    srcs: ["probe.cpp"],
+    static_libs: ["libavm_guest_bridge"],
+    cpp_std: "c++17",
+    cflags: ["-Wall", "-Wextra", "-Werror"],
+}

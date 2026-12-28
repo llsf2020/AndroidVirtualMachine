@@ -4,7 +4,7 @@ image (mke2fs -d) and stand-ins for tawcroot, binderd, vine_wl and
 vine_pulse. The base dir is deep enough that socket paths under it do not
 fit in sun_path, like an app data dir.
 
-Usage: test_rootless.py VINE_HELPER"""
+Usage: test_rootless.py VINE_HELPER [TEST_BRIDGE]"""
 import os
 import queue
 import shutil
@@ -424,7 +424,11 @@ def main():
         peer.send(b"v1 vibrate 251")
         check(peer.recv(256) == b"", "no stale replay, reject excessive pulse")
     peer = connect_hw()
-    peer.send(b"v1 vibrate 30")
+    if len(sys.argv) > 2:
+        h.fire("hardware", name, sample)
+        subprocess.run([sys.argv[2], str(peer.fileno())], pass_fds=(peer.fileno(),), check=True, timeout=6)
+    else:
+        peer.send(b"v1 vibrate 30")
     deadline = time.monotonic() + 4
     event = None
     while time.monotonic() < deadline:

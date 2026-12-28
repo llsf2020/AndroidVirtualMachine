@@ -12,6 +12,10 @@ g++ -std=c++17 -O1 -g -Wall -Wextra -fsanitize=address,undefined -I"$cpp/tests/s
     "$cpp"/helper/*.cpp "$cpp"/container/*.cpp "$cpp"/diagnostics/host_probe.cpp "$cpp"/diagnostics/namespace_probe.cpp \
     "$cpp/utils/vine_utils.cpp" "$cpp"/rootless/rootless_*.cpp "$cpp/display/wayland/input_lines.cpp" "$out/ext4_extract.o" \
     -lz -o "$out/vine_helper"
-python3 "$here/test_rootless.py" "$out/vine_helper"
+bridge="$cpp/../../../../rom/device/avm/arm64/bridge"
+g++ -std=c++17 -O1 -Wall -Wextra -Werror "$bridge/bridge.cpp" "$bridge/probe.cpp" -o "$out/avm_hw_probe"
+g++ -std=c++17 -O1 -Wall -Wextra -Werror "$bridge/bridge.cpp" "$bridge/test_bridge.cpp" -o "$out/test_bridge"
+"$out/test_bridge"
+python3 "$here/test_rootless.py" "$out/vine_helper" "$out/test_bridge"
 gcc -std=c11 -O1 -g -Wall -Wextra -fsanitize=address,undefined "$cpp/rootless/vine_lmkd.c" -o "$out/vine_lmkd"
 python3 "$here/test_lmkd.py" "$out/vine_lmkd"

@@ -113,4 +113,9 @@ Update this file in the same commit as the work it describes.
 
 ## Phase 3 and later
 
-Not started.
+- [x] Exercise the Slot packer and Actions uploader using raw and sparse
+      test partitions. Real ROM import and boot remain unverified.
+- [x] Initial device/avm/arm64 product fragment and guest bridge client
+      with host tests against the Slot helper.
+- [ ] Integrate the product fragment into the AVM lunch target and verify
+      on Android. Register guest HALs and replace redroid prebuilts.
