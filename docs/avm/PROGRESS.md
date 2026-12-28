@@ -51,7 +51,14 @@ Update this file in the same commit as the work it describes.
       returned an empty log archive. Last stage and cause unknown.
 - [x] Added minute-by-minute resource samples and five-minute log uploads.
       Run 52083262157 reached AOSP sync and published the first snapshot.
-- [ ] Review run 52083262157 for disk usage and build progress.
+- [x] Run 52083262157 lost contact during Soong startup. The last sample
+      showed 73 GiB free on the build volume and no recorded OOM kills.
+- [x] Run 52127127518 confirmed a container OOM generating build.ninja.
+      Apply GC settings inside Blueprint's clean environment and increase swap.
+- [x] Run 52151247689 passed Soong and reached 63,041 of 98,830 Ninja
+      actions with one job. The time budget expired with 56 GiB free,
+      the container still running and no OOM. Keep the Soong settings
+      while increasing parallelism for the main build.
 - [ ] Design the multi-job pipeline from the numbers.
 - [x] Audit `device_redroid-prebuilts` ([AUDIT §2](AUDIT.md)): Mesa, libdrm,
       libva, VNC, encoders, built by redroid; spike-only, replaced by

@@ -19,10 +19,10 @@ on:
         description: lunch target
         default: redroid_arm64_only-userdebug
       build_jobs:
-        description: Parallel AOSP build jobs
+        description: Parallel Ninja jobs (Soong graph generation stays single-threaded)
         type: choice
         options: ['1', '2', '3', '4']
-        default: '2'
+        default: '4'
       build:
         description: also start the build (false = sync + measure only)
         type: boolean
@@ -208,7 +208,9 @@ jobs:
           cpu_limit="$(($(nproc) - 1)).5"
           ram_mb=$(awk '/^MemTotal:/ {print int($2/1024)-2560}' /proc/meminfo)
           (( ram_mb >= 8192 )) || { echo "::error::Too little RAM for Soong"; exit 1; }
-          export GOMAXPROCS="$BUILD_JOBS"
+          # Keep the tested graph-generation memory profile independent of
+          # the number of concurrent compiler commands in the main build.
+          export GOMAXPROCS=1
           export GOMEMLIMIT="$((ram_mb - 2048))MiB"
           # Blueprint deliberately starts the builder with env -i. Set the
           # GC target there too, including on Go versions before GOMEMLIMIT.
@@ -239,6 +241,12 @@ jobs:
           docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' \
             "$container" | tee -a /aosp/build.log || true
           echo "docker result=$rc" | tee -a /aosp/build.log
+          if (( rc == 124 || rc == 130 || (rc == 137 && $(date +%s) - t0 >= budget) )); then
+            echo "::warning::Build time budget reached. Check container OOM status and last Ninja step." | tee -a /aosp/build.log
+          fi
+          if (( rc == 0 )); then
+            find "$SRC/out/target/product" -maxdepth 2 -name '*.img' -printf '%P %s bytes\n' | tee /aosp/images.log
+          fi
           echo "BUILD_RC=$rc" >> "$GITHUB_ENV"
           echo "BUILD_MIN=$(( ($(date +%s) - t0) / 60 ))" >> "$GITHUB_ENV"
           exit "$rc"
@@ -249,7 +257,7 @@ jobs:
           monitor="$RUNNER_TEMP/rom-monitor"
           mkdir -p /tmp/report "$monitor"
           touch "$monitor/stop"
-          for f in /aosp/{sync,patch,build}.log /aosp/projects.txt "$monitor"/*.log; do
+          for f in /aosp/{sync,patch,build,images}.log /aosp/projects.txt "$monitor"/*.log; do
             if [[ -f "$f" ]]; then cp "$f" /tmp/report/; fi
           done
 
