@@ -92,10 +92,12 @@ jobs:
             packages: python3 e2fsprogs zlib1g-dev
             run: sh app/src/main/cpp/tests/native/run_rootless_tests.sh
           - suite: rom-kit
-            packages: python3
+            packages: python3 e2fsprogs android-sdk-libsparse-utils
             run: |
               sh rom/agent/test/run_tests.sh
               python3 -m py_compile rom/package_vrom.py scripts/generate_manifest.py
+              python3 rom/test_package_slot.py
+              python3 rom/test_package_slot.py --fixture "$RUNNER_TEMP/fixture-products"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - name: Install packages
@@ -117,3 +119,11 @@ jobs:
           sudo apt-get "${opts[@]}" install -y -qq "${missing[@]}"
       - name: Run ${{ matrix.suite }} tests
         run: ${{ matrix.run }}
+      - name: Test Slot packaging and upload with non-bootable fixtures
+        if: matrix.suite == 'rom-kit'
+        uses: ./.github/actions/package-rom
+        with:
+          products: ${{ runner.temp }}/fixture-products
+          output: ${{ runner.temp }}/fixture-output
+          name: nonbootable-fixture
+          label: Non-bootable CI fixture

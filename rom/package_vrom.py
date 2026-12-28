@@ -25,6 +25,8 @@ def sha256_of(path: Path) -> str:
 def build(args: argparse.Namespace) -> Path:
     src = Path(args.images)
     present = {name: src / name for name in PAYLOAD if (src / name).is_file()}
+    if args.kind == "waydroid":
+        present.pop("ramdisk.img", None)
     for required in ("system.img",) if args.kind == "waydroid" else ("ramdisk.img", "system.img"):
         if required not in present:
             raise SystemExit(f"{src / required} is missing")
@@ -38,7 +40,8 @@ def build(args: argparse.Namespace) -> Path:
         "sha256": {name: sha256_of(path) for name, path in present.items()},
     }
     out = Path(args.output)
-    with zipfile.ZipFile(out, "w", zipfile.ZIP_STORED, allowZip64=True) as zf:
+    compression = zipfile.ZIP_DEFLATED if getattr(args, "compress", False) else zipfile.ZIP_STORED
+    with zipfile.ZipFile(out, "w", compression, allowZip64=True, compresslevel=1) as zf:
         zf.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
         for name, path in present.items():
             zf.write(path, name)
@@ -53,6 +56,7 @@ def main() -> None:
     p.add_argument("--android-version", required=True)
     p.add_argument("--api-level", required=True, type=int)
     p.add_argument("--abis", nargs="+", default=["arm64-v8a"])
+    p.add_argument("--compress", action="store_true", help="deflate image payloads for transfer")
     p.add_argument("--description", default="")
     p.add_argument("--kind", choices=("vine", "waydroid"), default="vine")
     out = build(p.parse_args())

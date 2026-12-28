@@ -1,5 +1,5 @@
 # Feasibility spike (DECISIONS D-010): can a free GitHub-hosted runner build
-# AOSP? This run measures; it does not publish anything.
+# AOSP? Retain test archives in Actions only, never as releases.
 #   1. how much disk a runner can be made to offer
 #   2. how big an AOSP 13 + redroid source tree is
 #   3. how far a build gets inside one job's 6 h limit
@@ -50,7 +50,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          sparse-checkout: .github/actions/rom-monitor
+          sparse-checkout: |
+            .github/actions/rom-monitor
+            .github/actions/package-rom
+            rom
 
       # Use the same pinned uploader for background snapshots and the final report.
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -112,6 +115,11 @@ jobs:
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* /etc/apt/sources.list.d/azure-cli.*
           sudo apt-get update -qq
           sudo apt-get install -y -qq repo git-lfs libxml2-utils >/dev/null
+          if [[ "${{ inputs.build }}" == true ]]; then
+            sudo apt-get install -y -qq e2fsprogs android-sdk-libsparse-utils >/dev/null
+            command -v simg2img
+            command -v debugfs
+          fi
           git config --global user.name "AVM CI"
           git config --global user.email "ci@androidvirtualmachine.invalid"
           git config --global color.ui false
@@ -267,6 +275,16 @@ jobs:
           name: rom-spike-logs-${{ github.run_id }}-${{ github.run_attempt }}
           path: /tmp/report/
           retention-days: 14
+
+      # Only this audited spike target has known manifest metadata.
+      - name: Verify and retain the experimental Slot package
+        if: success() && inputs.build && inputs.lunch_target == 'redroid_arm64_only-userdebug' && startsWith(inputs.aosp_tag, 'android-13.')
+        uses: ./.github/actions/package-rom
+        with:
+          products: /aosp/src/out/target/product
+          output: /aosp/slot-package
+          name: avm-test-api33-arm64
+          label: AVM experimental Android 13 arm64
 
       - name: Report
         if: always()

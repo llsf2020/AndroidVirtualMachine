@@ -56,3 +56,22 @@ The container has its own PID, UTS, IPC, network and mount namespaces and a cgro
 - **Android's own networking.** `eth0` works at the kernel level, but Android's ConnectivityService only treats it as the default network if the ROM ships Ethernet support. `net.sh` sets the addresses and DNS properties, it cannot make the framework adopt the interface.
 - **Display.** No ROM writes `vinefb` yet. The host reader and guest writer match each other, which is all that is proven.
 - **Guest root is host root.** There is no user namespace, so only run ROMs you trust.
+
+## Android 13 Slot test artifacts
+
+The manual rom-spike workflow packages successful Android 13 builds of
+`redroid_arm64_only-userdebug` for import testing. It keeps the archive in
+Actions for three days. It does not create a release. The experimental
+redroid binaries still require replacement before distribution (AVM audit §2).
+Booting with the AVM guest services has not been verified.
+
+Download the artifact named `avm-test-api33-arm64-<run>-<attempt>`, unzip
+the outer archive, and run `shasum -a 256 -c avm-test-api33-arm64.vrom.sha256`
+in the extracted directory. Import the inner .vrom from the ROMs screen.
+The regular build workflow uploads a separate non-bootable fixture for CI.
+
+The Slot packer expects one product directory with system.img and an
+optional vendor.img. It expands sparse images with simg2img, checks the
+filesystem magic and /system/bin/init with debugfs, and excludes ramdisk.img.
+It verifies each payload digest after writing the ZIP. The outer checksum
+covers the finished archive. These checks do not authenticate the ROM.

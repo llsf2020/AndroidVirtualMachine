@@ -1,0 +1,44 @@
+name: Package a rootless ROM
+description: Convert sparse partitions, verify a Slot archive and upload the test artifact
+inputs:
+  products:
+    description: Parent of the product output directory
+    required: true
+  output:
+    description: Fresh staging directory on the build volume
+    required: true
+  name:
+    description: Artifact basename
+    required: true
+  label:
+    description: Display name
+    required: true
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      env:
+        PRODUCTS: ${{ inputs.products }}
+        OUTPUT: ${{ inputs.output }}
+        NAME: ${{ inputs.name }}
+        LABEL: ${{ inputs.label }}
+      run: |
+        set -euo pipefail
+        python3 rom/package_slot.py "$PRODUCTS" "$OUTPUT" "$NAME" "$LABEL"
+        (cd "$OUTPUT" && sha256sum -c "$NAME.vrom.sha256")
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      id: archive
+      with:
+        name: ${{ inputs.name }}-${{ github.run_id }}-${{ github.run_attempt }}
+        path: |
+          ${{ inputs.output }}/${{ inputs.name }}.vrom
+          ${{ inputs.output }}/${{ inputs.name }}.vrom.sha256
+        if-no-files-found: error
+        compression-level: 0
+        retention-days: 3
+    - shell: bash
+      env:
+        URL: ${{ steps.archive.outputs.artifact-url }}
+        LABEL: ${{ inputs.label }}
+      run: |
+        printf '### [%s](%s)\nTest artifact only. Verify the extracted .vrom with the included SHA-256 file.\n' "$LABEL" "$URL" >> "$GITHUB_STEP_SUMMARY"
