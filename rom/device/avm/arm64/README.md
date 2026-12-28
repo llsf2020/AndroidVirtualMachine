@@ -11,7 +11,22 @@ and open its display. Run the probe in the guest. It prints no readings
 and never requests vibration. Exit 0 means a record passed validation,
 1 means the socket is unavailable, and 2 means no valid record arrived.
 
-Future HAL services can link `libavm_guest_bridge` and include `bridge.h`.
-Use one reader per connection. Reconnect with backoff after a disconnect
-or when the display resumes. See docs/avm/SLOTS.md for the wire format.
-The library and probe do not register Android HALs.
+The AVM workflow runs rom/device/adapt.py on a fresh hardware/interfaces
+checkout. The adapters target android-13.0.0_r83 and reuse the AOSP AIDL
+service entry points, VINTF fragments and init files. A source mismatch
+stops the build before compilation. The original redroid job skips this step.
+
+- Sensors publish accelerometer, gyroscope, magnetic field, light and
+  proximity records. A missing record produces no event.
+- GNSS delivers latitude, longitude and horizontal accuracy, ignoring
+  duplicate fixes and fixes older than 30 seconds. No raw measurements
+  or location batching are provided.
+- Health uses the forwarded level and external power flag. Without a
+  sample the virtual battery is full and connected.
+- Vibration forwards pulses from 1 to 250 ms plus click and tick effects.
+  The one-shot protocol cannot interrupt a pulse already sent.
+
+The host tests exercise the adapter bodies using test doubles. Verify the
+real service registrations on a booted image with service list, then check
+dumpsys sensorservice, dumpsys location and dumpsys battery while toggling
+the Slot sources. Keep real data sharing disabled for initial testing.

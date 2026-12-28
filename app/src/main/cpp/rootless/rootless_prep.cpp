@@ -164,7 +164,7 @@ std::string rootless_rc(bool own_audio_hal, bool gpu, int ram_mb) {
 // android_wlegl, so frames stay on the GPU. zygote must not preload the
 // driver, or its kumquat socket leaks into every fork and zygote's fd
 // check aborts.
-std::string waydroid_prop(int dpi, bool gpu, const std::string& model) {
+std::string waydroid_prop(int dpi, bool gpu, const std::string& model, bool has_sensors) {
     const std::string identity = model.empty() ? "" :
         "ro.product.manufacturer=AVM\nro.product.brand=AVM\nro.product.model=" + model + "\n";
     return std::string(gpu ? "ro.hardware.gralloc=vine\n" : "ro.hardware.gralloc=default\n") +
@@ -180,7 +180,7 @@ std::string waydroid_prop(int dpi, bool gpu, const std::string& model) {
            "ro.opengles.version=196610\n"
            "ro.sf.lcd_density=" + std::to_string(dpi) + "\n"
            "waydroid.background_start=false\n"
-           "waydroid.stub_sensors_hal=1\n";
+           "waydroid.stub_sensors_hal=" + (has_sensors ? "0\n" : "1\n");
 }
 
 // True for a 32-bit ELF file
@@ -503,7 +503,9 @@ bool prepare_rootfs(const Layout& l, const PrepOptions& o, std::string* error) {
     // $R/product is an absolute symlink, its files are in system/product
     const std::string product_init = R + "/system/product/etc/init";
     if (!mkdirs_or_fail(product_init, error) || !write_mode(product_init + "/vine-rootless.rc", rootless_rc(own_audio_hal, o.gpu, o.ram_mb), 0644, error)) return false;
-    if (!write_mode(R + "/vendor/waydroid.prop", waydroid_prop(o.dpi, o.gpu, o.model), 0644, error)) return false;
+    const bool sensors = is_regular_file(R + "/vendor/bin/avm_hw_probe") &&
+                         is_regular_file(R + "/vendor/bin/hw/android.hardware.sensors-service.example");
+    if (!write_mode(R + "/vendor/waydroid.prop", waydroid_prop(o.dpi, o.gpu, o.model, sensors), 0644, error)) return false;
     if (o.gpu && (!copy_mode(o.lib_dir + "/libvine_vk_gfxstream.so", hw + "/vulkan.gfxstream.so", 0644, error) ||
                   !copy_mode(o.lib_dir + "/libvine_gralloc.so", hw + "/gralloc.vine.so", 0644, error)))
         return false;

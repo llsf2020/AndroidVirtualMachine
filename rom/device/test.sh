@@ -21,3 +21,6 @@ all:
 	@test -f device/avm/arm64/bridge/Android.bp
 	@test "$(filter avm_hw_probe,$(PRODUCT_PACKAGES_DEBUG))" = avm_hw_probe
 MAKE
+python3 -m py_compile "$here/adapt.py"
+g++ -std=c++17 -Wall -Wextra -Werror -Idevice/avm/arm64/bridge "$here/test_adapters.cpp" -o test_adapters
+./test_adapters

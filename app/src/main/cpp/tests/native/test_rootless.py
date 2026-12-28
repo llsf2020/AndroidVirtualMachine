@@ -524,8 +524,12 @@ def main():
     check(ok, "stop the 64-bit instance")
 
     print("[profile change]")
+    check("waydroid.stub_sensors_hal=1" in read(os.path.join(R, "vendor/waydroid.prop")), "stock sensor fallback")
+    for binary in ("avm_hw_probe", "hw/android.hardware.sensors-service.example"):
+        open(os.path.join(R, "vendor/bin", binary), "w").close()
     ok, _ = h.call("start", name, inst, "profile=TABLET", "width=1200", "height=1920", "dpi=240")
     check(ok and h.wait_state(name, "running") is not None, "tablet boot")
+    check("waydroid.stub_sensors_hal=0" in read(os.path.join(R, "vendor/waydroid.prop")), "AVM sensor service")
     check("ro.product.model=AVM Tablet" in read(os.path.join(R, "vendor/waydroid.prop")), "tablet model")
     check(h.call("stop", name)[0], "stop tablet")
     ok, _ = h.call("start", name, inst, "profile=ADAPTIVE")

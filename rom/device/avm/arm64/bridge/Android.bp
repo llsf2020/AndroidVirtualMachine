@@ -1,7 +1,7 @@
 cc_library_static {
     name: "libavm_guest_bridge",
     vendor: true,
-    srcs: ["bridge.cpp"],
+    srcs: ["bridge.cpp", "latest.cpp"],
     export_include_dirs: ["."],
     cpp_std: "c++17",
     cflags: ["-Wall", "-Wextra", "-Werror"],

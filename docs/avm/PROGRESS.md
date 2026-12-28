@@ -117,5 +117,8 @@ Update this file in the same commit as the work it describes.
       test partitions. Real ROM import and boot remain unverified.
 - [x] Initial device/avm/arm64 product fragment and guest bridge client
       with host tests against the Slot helper.
-- [ ] Integrate the product fragment into the AVM lunch target and verify
-      on Android. Register guest HALs and replace redroid prebuilts.
+- [x] Wire the avm_arm64-userdebug target, board layout and install step.
+- [x] Adapt Android 13 sensor, GNSS, health and vibrator AIDL services
+      to the bridge. Exercise the adapters with host test doubles.
+- [ ] Verify the complete AVM image build, service registration, first boot
+      and host callbacks on Android. Replace redroid prebuilts before release.

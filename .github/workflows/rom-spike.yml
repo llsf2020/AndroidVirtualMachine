@@ -182,7 +182,9 @@ jobs:
 
       - name: Install AVM device tree
         if: inputs.lunch_target == 'avm_arm64-userdebug'
-        run: bash rom/device/install.sh "$SRC"
+        run: |
+          bash rom/device/install.sh "$SRC"
+          python3 rom/device/adapt.py "$SRC/hardware/interfaces"
 
       - name: Measure source
         run: |
@@ -257,6 +259,16 @@ jobs:
           echo "docker result=$rc" | tee -a /aosp/build.log
           if (( rc == 124 || rc == 130 || (rc == 137 && $(date +%s) - t0 >= budget) )); then
             echo "::warning::Build time budget reached. Check container OOM status and last Ninja step." | tee -a /aosp/build.log
+          fi
+          if (( rc == 0 )) && [[ "$LUNCH_TARGET" == avm_arm64-userdebug ]]; then
+            vendor="$SRC/out/target/product/avm_arm64/vendor/bin"
+            test -x "$vendor/avm_hw_probe"
+            for hal in sensors gnss health vibrator; do
+              test -x "$vendor/hw/android.hardware.$hal-service.example" || {
+                echo "::error::Missing AVM $hal service"
+                exit 1
+              }
+            done
           fi
           if (( rc == 0 )); then
             find "$SRC/out/target/product" -maxdepth 2 -name '*.img' -printf '%P %s bytes\n' | tee /aosp/images.log

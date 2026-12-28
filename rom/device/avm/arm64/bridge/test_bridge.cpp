@@ -1,4 +1,4 @@
-#include "bridge.h"
+#include "latest.h"
 
 #include <cassert>
 #include <cstdlib>
@@ -32,6 +32,19 @@ int main(int argc, char** argv) {
         assert(!parse(invalid, sample));
         assert(sample.channel == Channel::Location && sample.elapsed_ns == 17);
     }
+    int stream[2];
+    assert(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, stream) == 0);
+    Reader reader(stream[0]);
+    assert(!reader.latest(Channel::Location));
+    for (std::string line : {"v1 accel 25 1 2 3", "v1 location 26 35 -90 4", "v1 accel 24 0 0 0",
+                             "v1 battery 27 88 1"}) {
+        assert(send(stream[1], line.data(), line.size(), 0) == static_cast<ssize_t>(line.size()));
+    }
+    assert(reader.latest(Channel::Accel)->elapsed_ns == 25);
+    assert(reader.latest(Channel::Location)->values[2] == 4);
+    assert(reader.latest(Channel::Battery)->values[0] == 88);
+    close(stream[1]);
+    assert(!reader.latest(Channel::Location));
     int pair[2];
     assert(socketpair(AF_UNIX, SOCK_SEQPACKET, 0, pair) == 0);
     assert(receive(pair[0], sample, 0) == Result::Timeout);
