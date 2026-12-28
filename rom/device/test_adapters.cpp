@@ -129,7 +129,8 @@ int main() {
     g.poll();
     assert(g.received == 1);
     using namespace aidl::android::hardware::health;
-    GuestHealth health;
+    GuestHealth guestHealth;
+    Health& health = guestHealth;
     HealthInfo info{};
     health.UpdateHealthInfo(&info);
     assert(info.batteryLevel == 100 && info.chargerAcOnline);
