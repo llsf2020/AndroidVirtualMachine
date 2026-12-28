@@ -3,6 +3,24 @@ set -euo pipefail
 cd "$(dirname "$0")"
 python3 -B - <<'PY'
 from diagnose import classify
+from tune import CONTEXT, DECL, JAVA_POOL, POOL, JVM_RULES, limit_jvm
+
+for filename, rules in JVM_RULES.items():
+    source = CONTEXT + "\n" if filename == "builder.go" else ""
+    for rule in (*rules, "zip"):
+        source += f'pctx.RemoteStaticRules("{rule}",\n  blueprint.RuleParams{{\n    Command: "test",\n  }})\n'
+    tuned = limit_jvm(source, rules)
+    assert tuned.count(DECL) == int(filename == "builder.go")
+    assert tuned.count(JAVA_POOL) == (0 if filename == "dex.go" else 2)
+    assert tuned.count(POOL) == (2 if filename == "dex.go" else 0)
+    assert tuned.endswith(source[source.index('pctx.RemoteStaticRules("zip"'):])
+    for invalid in (source + source, tuned, source.replace("Command:", "Pool:")):
+        try:
+            limit_jvm(invalid, rules)
+        except ValueError:
+            continue
+        raise AssertionError("unexpected rule shape accepted")
+
 assert classify("", "oom_kill 0", "") == []
 assert classify("docker result=137", "", "") == ["container command failed, cause unknown"]
 assert classify("oom=true", "", "") == ["container OOM kill"]
