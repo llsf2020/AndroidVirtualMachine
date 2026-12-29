@@ -76,6 +76,11 @@ class ROMRepository @Inject constructor(@ApplicationContext private val context:
         val dest = File(romsDir, "${rom.id}.vrom")
         val part = File(romsDir, "${rom.id}.vrom.part")
         runCatching {
+            if (dest.isFile && verifyFile(dest, rom.sha256)) {
+                updateProgress(rom.id, dest.length(), dest.length(), ROMDownloadState.READY)
+                refreshROM(rom.id, dest)
+                return@runCatching dest
+            }
             val free = StatFs(romsDir.path).availableBytes
             if (rom.sizeBytes > 0 && free < rom.sizeBytes + MIN_FREE_BYTES) {
                 error("Not enough free storage. This ROM needs ${rom.sizeBytes / MB} MB and ${free / MB} MB are free.")
@@ -160,6 +165,16 @@ class ROMRepository @Inject constructor(@ApplicationContext private val context:
                 }
             } ?: error("Could not open the selected file")
 
+            val checksum = digest.digest().joinToString("") { "%02x".format(it) }
+            val cached = _localRoms.value.firstOrNull { existing ->
+                val file = File(romsDir, "${existing.id}.vrom")
+                existing.sha256 == checksum && file.isFile && verifyFile(file, checksum)
+            }
+            if (cached != null) {
+                dest.delete()
+                return@runCatching cached
+            }
+
             val entry = runCatching { readVromManifest(dest) }.getOrNull()
                 ?: run {
                     dest.delete()
@@ -173,7 +188,7 @@ class ROMRepository @Inject constructor(@ApplicationContext private val context:
                 apiLevel = entry.apiLevel,
                 description = "Imported from device storage",
                 downloadUrl = "",
-                sha256 = digest.digest().joinToString("") { "%02x".format(it) },
+                sha256 = checksum,
                 sizeBytes = dest.length(),
                 supportedAbis = entry.supportedAbis,
                 has32BitSupport = entry.has32BitSupport,

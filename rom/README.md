@@ -89,9 +89,9 @@ covers the finished archive. These checks do not authenticate the ROM.
 2. After the two x86_64 partitions pass their checks and the package job
    succeeds, run **AVM Lite** with `abi=x86_64` and `source_run` set to that
    successful full ROM run ID. The workflow selects the matching test artifact,
-   verifies its manifest and checksums, and produces `AVM-Lite-x86_64` and an
-   optional XZ transport. The existing ARM64 defaults and names are unchanged.
-3. Download and verify the Lite VROM, import it in the native x86_64
+   verifies its manifest and checksums, and produces `AVM-Lite-x86_64` and the
+   default XZ test download. The existing ARM64 defaults and names are unchanged.
+3. Fetch the cached Lite VROM as described below, import it in the native x86_64
    emulator, create an isolated Slot, and validate `sys.boot_completed`,
    service registration, display/input, sensor, GNSS, health and vibration.
    Start with simulated data only. A package or host fixture test does not
@@ -100,3 +100,27 @@ covers the finished archive. These checks do not authenticate the ROM.
 The full-ROM packaging job checks the actual ELF machine of the guest init
 as well as the product and partition metadata. The separate non-bootable CI
 fixture is not a native guest. No test artifacts are released publicly.
+
+
+### Local test cache
+
+Run `python3 rom/lite_cache.py fetch LITE_RUN_ID` from the repository root.
+Use the successful AVM Lite workflow ID. The full ROM stays separate.
+For remote GitHub access append `--ssh HOST --identity KEY --proxy PROXY_URL`
+to run authenticated GitHub CLI reads on the SSH host. Supply an SSH alias
+with a known host key and a proxy without credentials. Use
+`--abi arm64-v8a` before `fetch` for an indexed ARM64 Lite build.
+
+The first fetch checks the run, downloads the index and Lite XZ, and verifies
+the expanded archive and both images. Repeating the same ID checks the local
+SHA-256 offline. The active file lives under `.sync/lite-cache/<abi>/`.
+For a new run the tool copies unchanged partitions from the cache. Each changed
+partition uses a smaller XZ delta when its baseline matches, otherwise its own
+XZ image. Choose `base_lite_run` when packaging against a specific cached
+build. Automatic selection uses the latest available index for the ABI.
+An initial build without a baseline publishes the index and both partitions.
+
+The cache replaces the import file only after reconstructing the exact target
+archive and verifying all digests. Import the result into a fresh test Slot.
+Existing instances and full ROM downloads remain untouched. Test artifacts
+expire after seven days. Offline cache hits continue to work after expiry.

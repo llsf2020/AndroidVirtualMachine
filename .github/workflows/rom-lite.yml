@@ -7,6 +7,9 @@ on:
         type: choice
         options: [arm64-v8a, x86_64]
         default: arm64-v8a
+      base_lite_run:
+        description: Prior Lite run for delta generation (blank selects latest compatible index)
+        type: string
       source_run:
         description: Successful AVM full ROM run ID (required for x86_64; blank keeps original ARM64 backup)
         type: string
@@ -77,7 +80,7 @@ jobs:
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
-      - name: Measure an optional lossless XZ download
+      - name: Prepare the default lossless XZ test download
         run: |
           set -eo pipefail
           mkdir transfer
@@ -91,4 +94,67 @@ jobs:
           path: transfer/
           if-no-files-found: error
           compression-level: 0
+          retention-days: 7
+
+      - name: Generate independent partitions and optional block deltas
+        env:
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ inputs.base_lite_run }}
+        run: |
+          set -euo pipefail
+          index="$BASENAME-index.json"
+          if [[ -z "$BASE" ]]; then
+            # A missing first baseline must not block a full XZ download.
+            BASE=$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=$index&per_page=25" |
+              jq -r --arg name "$index" '[.artifacts[] | select(.name == $name and .expired == false and .workflow_run.head_branch == "main") | .workflow_run.id] | max // empty') || BASE=""
+          fi
+          args=()
+          if [[ -n "$BASE" ]]; then
+            [[ "$BASE" =~ ^[1-9][0-9]*$ ]] || exit 1
+            if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BASE" |
+              jq -e --arg repo "$GITHUB_REPOSITORY" '.head_repository.full_name == $repo and .head_branch == "main" and .event == "workflow_dispatch" and .path == ".github/workflows/rom-lite.yml" and .conclusion == "success"' >/dev/null &&
+              gh run download "$BASE" -n "$index" -D prior; then
+              args=(--previous prior/index.json)
+              echo "Delta baseline: $BASE" >> "$GITHUB_STEP_SUMMARY"
+            else
+              echo "::warning::No usable baseline, generating partition downloads only"
+            fi
+          fi
+          python3 rom/lite_cache.py --abi "$ABI" publish "${args[@]}"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ env.BASENAME }}-system.img.xz
+          path: updates/system.img.xz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ env.BASENAME }}-vendor.img.xz
+          path: updates/vendor.img.xz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: hashFiles('updates/system.img.delta.xz') != ''
+        with:
+          name: ${{ env.BASENAME }}-system.img.delta.xz
+          path: updates/system.img.delta.xz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: hashFiles('updates/vendor.img.delta.xz') != ''
+        with:
+          name: ${{ env.BASENAME }}-vendor.img.delta.xz
+          path: updates/vendor.img.delta.xz
+          compression-level: 0
+          if-no-files-found: error
+          retention-days: 7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: ${{ env.BASENAME }}-index.json
+          path: updates/index.json
+          compression-level: 0
+          if-no-files-found: error
           retention-days: 7

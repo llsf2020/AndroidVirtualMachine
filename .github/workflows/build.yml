@@ -99,6 +99,7 @@ jobs:
               bash .github/actions/rom-monitor/test.sh
               python3 -m py_compile rom/package_vrom.py scripts/generate_manifest.py
               python3 rom/test_package_slot.py
+              python3 -B rom/test_lite_cache.py
               python3 rom/test_package_slot.py --fixture "$RUNNER_TEMP/fixture-products"
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
