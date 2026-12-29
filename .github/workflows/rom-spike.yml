@@ -18,7 +18,7 @@ on:
       lunch_target:
         description: lunch target
         type: choice
-        options: [avm_arm64-userdebug, redroid_arm64_only-userdebug]
+        options: [avm_arm64-userdebug, redroid_arm64_only-userdebug, avm_x86_64-userdebug]
         default: avm_arm64-userdebug
       reuse_vendor:
         description: Trusted main ROM run ID providing vendor.img (optional)
@@ -248,9 +248,9 @@ jobs:
           rm -rf "$SRC/.repo/project-objects" "$SRC/.repo/projects"
 
       - name: Install AVM device tree
-        if: inputs.lunch_target == 'avm_arm64-userdebug'
+        if: startsWith(inputs.lunch_target, 'avm_')
         run: |
-          bash rom/device/install.sh "$SRC"
+          bash rom/device/install.sh "$SRC" "$ROM_TARGET"
           python3 rom/device/adapt.py "$SRC/hardware/interfaces"
 
       - name: Measure source
@@ -347,8 +347,8 @@ jobs:
           fi
           echo "BUILD_RC=$rc" >> "$GITHUB_ENV"
           echo "BUILD_MIN=$(( ($(date +%s) - t0) / 60 ))" >> "$GITHUB_ENV"
-          if (( rc == 0 )) && [[ "$LUNCH_TARGET" == avm_arm64-userdebug && "$ROM_PARTITION" == vendor ]]; then
-            vendor="$SRC/out/target/product/avm_arm64/vendor/bin"
+          if (( rc == 0 )) && [[ "$LUNCH_TARGET" == avm_* && "$ROM_PARTITION" == vendor ]]; then
+            vendor="$SRC/out/target/product/${LUNCH_TARGET%-userdebug}/vendor/bin"
             test -x "$vendor/avm_hw_probe"
             for hal in sensors gnss health vibrator; do
               test -x "$vendor/hw/android.hardware.$hal-service.example" || {
@@ -480,7 +480,7 @@ jobs:
           done
       - name: Verify both image digests and matching source revisions
         run: |
-          bash .github/actions/rom-monitor/assemble.sh images products
+          bash .github/actions/rom-monitor/assemble.sh images products "${{ inputs.lunch_target }}"
           sudo rm -f /etc/apt/sources.list.d/microsoft-prod.* /etc/apt/sources.list.d/azure-cli.*
           sudo apt-get -o Acquire::Retries=3 update -qq
           sudo apt-get -o Acquire::Retries=3 install -y -qq e2fsprogs android-sdk-libsparse-utils
@@ -489,8 +489,10 @@ jobs:
         with:
           products: products
           output: slot-package
-          name: avm-test-api33-arm64-${{ inputs.lunch_target }}
-          label: AVM experimental Android 13 arm64
+          name: avm-test-api33-${{ contains(inputs.lunch_target, 'x86_64') && 'x86_64' || 'arm64' }}-${{ inputs.lunch_target }}
+          label: AVM experimental Android 13 ${{ contains(inputs.lunch_target, 'x86_64') && 'x86_64' || 'arm64' }}
+          abi: ${{ contains(inputs.lunch_target, 'x86_64') && 'x86_64' || 'arm64-v8a' }}
+          require-native-init: 'true'
 
   failure-summary:
     needs: [spike, package]

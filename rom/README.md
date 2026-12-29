@@ -60,14 +60,15 @@ The container has its own PID, UTS, IPC, network and mount namespaces and a cgro
 ## Android 13 Slot test artifacts
 
 The manual rom-spike workflow packages successful Android 13 builds of
-`avm_arm64-userdebug` or `redroid_arm64_only-userdebug` for import testing. It keeps the archive in
-Actions for three days. It does not create a release. The experimental
+`avm_arm64-userdebug`, `redroid_arm64_only-userdebug` or
+`avm_x86_64-userdebug` for import testing. It keeps the archive in Actions
+for three days. It does not create a release. The experimental
 redroid binaries still require replacement before distribution (AVM audit §2).
 Booting with the AVM guest services has not been verified.
 
-Download the artifact named `avm-test-api33-arm64-<target>-<run>-<attempt>`, unzip
-the outer archive, and run `shasum -a 256 -c avm-test-api33-arm64-<target>.vrom.sha256`
-in the extracted directory. Import the inner .vrom from the ROMs screen.
+Download the artifact named `avm-test-api33-<arch>-<target>-<run>-<attempt>`,
+where `arch` is `arm64` or `x86_64`. Unzip the outer archive and run
+`shasum -a 256 -c *.vrom.sha256` in the extracted directory. Import the inner .vrom from the ROMs screen.
 The regular build workflow uploads a separate non-bootable fixture for CI.
 
 The Slot packer expects one product directory with system.img and an
@@ -75,3 +76,27 @@ optional vendor.img. It expands sparse images with simg2img, checks the
 filesystem magic and /system/bin/init with debugfs, and excludes ramdisk.img.
 It verifies each payload digest after writing the ZIP. The outer checksum
 covers the finished archive. These checks do not authenticate the ROM.
+
+### Native x86_64 emulator validation (experimental)
+
+1. Run the existing **rom-spike** workflow with
+   `lunch_target=avm_x86_64-userdebug` (Android 13, build enabled).
+   For the first x86_64 run, leave both reuse IDs and the resume ID empty.
+   It uses the same independent System/Vendor jobs, CPU/memory limits,
+   diagnostic snapshots, compiler cache and bounded Ninja checkpoints as ARM64.
+   Partition reuse and checkpoint restoration must match product and source;
+   an ARM64 partition or checkpoint cannot supply an x86_64 build.
+2. After the two x86_64 partitions pass their checks and the package job
+   succeeds, run **AVM Lite** with `abi=x86_64` and `source_run` set to that
+   successful full ROM run ID. The workflow selects the matching test artifact,
+   verifies its manifest and checksums, and produces `AVM-Lite-x86_64` and an
+   optional XZ transport. The existing ARM64 defaults and names are unchanged.
+3. Download and verify the Lite VROM, import it in the native x86_64
+   emulator, create an isolated Slot, and validate `sys.boot_completed`,
+   service registration, display/input, sensor, GNSS, health and vibration.
+   Start with simulated data only. A package or host fixture test does not
+   establish successful guest boot or live HAL behavior.
+
+The full-ROM packaging job checks the actual ELF machine of the guest init
+as well as the product and partition metadata. The separate non-bootable CI
+fixture is not a native guest. No test artifacts are released publicly.

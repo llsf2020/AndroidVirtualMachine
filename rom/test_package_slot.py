@@ -8,24 +8,31 @@ import unittest
 import zipfile
 from pathlib import Path
 
-from lite import OPTIONAL, trim
-from package_slot import package, verify
+from lite import OPTIONAL, pack, trim
+from package_slot import check_elf, package, verify
 from package_vrom import build, sha256_of
 
 
-def fixture(products):
-    target = products / "fixture"
+def fixture(products, product="fixture", machine=None, sparse_vendor=True):
+    target = products / product
     target.mkdir(parents=True)
     with tempfile.TemporaryDirectory() as temp:
         root = Path(temp)
         init = root / "system/bin/init"
         init.parent.mkdir(parents=True)
-        init.write_bytes(b"AVM test fixture only")
+        if machine is None:
+            init.write_bytes(b"AVM test fixture only")
+        else:
+            # Synthetic ELF header for architecture tests, not a bootable init.
+            init.write_bytes(b"\x7fELF\x02\x01" + bytes(12) + machine.to_bytes(2, "little"))
         system = target / "system.img"
         subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-d", root, system, "8M"], check=True)
         vendor = root / "vendor.raw"
         subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", vendor, "8M"], check=True)
-        subprocess.run(["img2simg", vendor, target / "vendor.img"], check=True)
+        if sparse_vendor:
+            subprocess.run(["img2simg", vendor, target / "vendor.img"], check=True)
+        else:
+            (target / "vendor.img").write_bytes(vendor.read_bytes())
         (target / "vendor.sha256").write_text(sha256_of(vendor))
     (target / "ramdisk.img").write_bytes(b"must be omitted")
     return target
@@ -64,6 +71,41 @@ class SlotPackageTest(unittest.TestCase):
                                                   "vendor.img": (src / "vendor.sha256").read_text()})
         subprocess.run(["sha256sum", "-c", "test.vrom.sha256"], cwd=self.out, check=True)
 
+    def test_native_x86_64(self):
+        fixture(self.products, "avm_x86_64", 62, sparse_vendor=False)
+        package(self.products, self.out, "test", "Test x86_64",
+                abi="x86_64", require_native_init=True)
+        archive = self.out / "test.vrom"
+        verify(archive, ["system.img", "vendor.img"], "x86_64")
+        with self.assertRaisesRegex(ValueError, "ABI metadata"):
+            verify(archive, ["system.img", "vendor.img"], "arm64-v8a")
+
+    def test_lite_x86_metadata(self):
+        target = fixture(self.products, "avm_x86_64", 62, sparse_vendor=False)
+        result = pack(target, self.top / "AVM-Lite-x86_64.vrom", 9, "x86_64")
+        verify(result, ["system.img", "vendor.img"], "x86_64")
+        with zipfile.ZipFile(result) as z:
+            self.assertEqual(json.loads(z.read("manifest.json"))["supportedAbis"], ["x86_64"])
+
+    def test_reject_wrong_native_init(self):
+        fixture(self.products, "avm_x86_64", 183, sparse_vendor=False)
+        with self.assertRaisesRegex(ValueError, "Guest init"):
+            package(self.products, self.out, "test", "Test x86_64",
+                    abi="x86_64", require_native_init=True)
+
+    def test_native_arm64_unchanged(self):
+        fixture(self.products, "avm_arm64", 183, sparse_vendor=False)
+        package(self.products, self.out, "test", "Test ARM64", require_native_init=True)
+        verify(self.out / "test.vrom", ["system.img", "vendor.img"], "arm64-v8a")
+
+    def test_elf_architecture(self):
+        path = self.top / "init"
+        for machine, abi, wrong in ((62, "x86_64", "arm64-v8a"), (183, "arm64-v8a", "x86_64")):
+            path.write_bytes(b"\x7fELF\x02\x01" + bytes(12) + machine.to_bytes(2, "little"))
+            check_elf(path, abi)
+            with self.assertRaises(ValueError):
+                check_elf(path, wrong)
+
     def test_ramdisk_selection(self):
         for part in ("system.img", "ramdisk.img"):
             (self.top / part).write_bytes(b"x")
@@ -76,7 +118,7 @@ class SlotPackageTest(unittest.TestCase):
     def test_invalid_inputs(self):
         with self.assertRaisesRegex(ValueError, "found 0"):
             package(self.products, self.out, "test", "Test")
-        src = fixture(self.products)
+        src = fixture(self.products, sparse_vendor=False)
         (src / "system.img").write_bytes(b"bad")
         with self.assertRaisesRegex(ValueError, "raw ext"):
             package(self.products, self.out, "test", "Test")

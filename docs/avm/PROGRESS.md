@@ -36,7 +36,15 @@ Update this file in the same commit as the work it describes.
       emulator. Slot 1 unpacked both images and started display and audio.
       The loader rejected AArch64 init with exit 63. Rootless compatibility
       now checks the primary host ABI even when Android advertises translated
-      app ABIs. Guest boot and HAL registration still need an arm64 host.
+      app ABIs. Guest boot and HAL registration still need a matching
+      native host.
+- [ ] Add native x86_64 Android 13 ROM for the existing emulator. Local
+      implementation adds the upstream x86_64-only board, shared HALs,
+      the same split partition workflow, target-checked packaging and an
+      architecture-aware Lite workflow. Keep the verified ARM64 full and Lite
+      artifacts unchanged. Local fixture, device, reuse and checksum tests
+      passed on Mac and/or Linux; remote AOSP compilation, actual import,
+      boot and HAL registration remain unverified.
 - [x] CI check that fails on analytics/telemetry/ads/push dependencies
       (`scripts/ci/check-no-telemetry.sh`).
 

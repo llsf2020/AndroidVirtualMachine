@@ -34,28 +34,38 @@ PY
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
 export BUILD_NUMBER=42 BUILD_DATETIME=100 ROM_PARTITION=system
-mkdir -p "$temp/products/device" "$temp/images"
 echo project > "$temp/versions"
-for part in system vendor; do
-  echo "$part" > "$temp/products/device/$part.img"
-  ROM_PARTITION=$part bash stage.sh "$temp/products" "$temp/versions" "$temp/$part"
-  cp "$temp/$part/"* "$temp/images/"
+for product in avm_arm64 redroid_arm64_only avm_x86_64; do
+  export ROM_TARGET="$product-userdebug"
+  fixture="$temp/$product"
+  mkdir -p "$fixture/products/$product" "$fixture/images"
+  # Explicitly reject a foreign product even if a checksum would pass.
+  echo wrong > "$fixture/products/$product/system.img"
+  if ROM_TARGET=wrong-userdebug bash stage.sh "$fixture/products" "$temp/versions" "$fixture/wrong" 2>/dev/null; then exit 1; fi
+  for part in system vendor; do
+    echo "$part" > "$fixture/products/$product/$part.img"
+    ROM_PARTITION=$part bash stage.sh "$fixture/products" "$temp/versions" "$fixture/$part"
+    cp "$fixture/$part/"* "$fixture/images/"
+  done
+  expect_failure() {
+    if bash assemble.sh "$fixture/images" "$fixture/out" "$ROM_TARGET" 2>/dev/null; then exit 1; fi
+    test ! -e "$fixture/out"
+  }
+  echo wrong > "$fixture/images/vendor.source"
+  expect_failure
+  cp "$fixture/vendor/vendor.source" "$fixture/images/"
+  echo broken > "$fixture/images/system.img"
+  expect_failure
+  mv "$fixture/images/system.img" "$fixture/broken"
+  expect_failure
+  cp "$fixture/system/system.img" "$fixture/images/"
+  wrong=avm_x86_64-userdebug
+  if [[ "$ROM_TARGET" == "$wrong" ]]; then wrong=avm_arm64-userdebug; fi
+  if bash assemble.sh "$fixture/images" "$fixture/out" "$wrong" 2>/dev/null; then exit 1; fi
+  bash assemble.sh "$fixture/images" "$fixture/out" "$ROM_TARGET"
+  cmp "$fixture/vendor/vendor.img" "$fixture/out/$product/vendor.img"
+  cmp "$fixture/system/system.img" "$fixture/out/$product/system.img"
 done
-expect_failure() {
-  if bash assemble.sh "$temp/images" "$temp/out" 2>/dev/null; then exit 1; fi
-  test ! -e "$temp/out"
-}
-echo wrong > "$temp/images/vendor.source"
-expect_failure
-cp "$temp/vendor/vendor.source" "$temp/images/"
-echo broken > "$temp/images/system.img"
-expect_failure
-mv "$temp/images/system.img" "$temp/broken"
-expect_failure
-cp "$temp/system/system.img" "$temp/images/"
-bash assemble.sh "$temp/images" "$temp/out"
-cmp "$temp/vendor/vendor.img" "$temp/out/arm64/vendor.img"
-cmp "$temp/system/system.img" "$temp/out/arm64/system.img"
 if [[ $(uname -s) == Linux ]]; then
   mkdir "$temp/logs"
   echo '[ 25% 1/4] testing' > "$temp/build.log"

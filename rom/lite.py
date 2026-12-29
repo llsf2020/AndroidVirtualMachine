@@ -7,7 +7,7 @@ import subprocess
 import tempfile
 import zipfile
 
-from package_slot import verify
+from package_slot import MACHINES, verify
 from package_vrom import build, sha256_of
 from size_report import inventory
 
@@ -94,17 +94,22 @@ def trim(image):
     return before, expected
 
 
-def pack(images, dest, level):
+def pack(images, dest, level, abi="arm64-v8a"):
+    if abi not in MACHINES:
+        raise ValueError("Unsupported guest ABI")
+    arch = "arm64" if abi == "arm64-v8a" else "x86_64"
+    name = "AVM Lite" if arch == "arm64" else "AVM Lite x86_64"
     result = build(argparse.Namespace(
-        images=images, output=dest, kind="waydroid", name="AVM Lite",
-        android_version="13", api_level=33, abis=["arm64-v8a"],
-        description="Experimental AVM Lite Android 13 arm64", compress=level > 0,
+        images=images, output=dest, kind="waydroid", name=name,
+        android_version="13", api_level=33, abis=[abi],
+        description=f"Experimental AVM Lite Android 13 {arch}", compress=level > 0,
         compresslevel=level))
-    verify(result, PARTS)
+    verify(result, PARTS, abi)
     return result
 
 
-def main():
+def main(abi="arm64-v8a"):
+    filename = "AVM-Lite.vrom" if abi == "arm64-v8a" else "AVM-Lite-x86_64.vrom"
     src = Path("original")
     out = Path("lite")
     out.mkdir()
@@ -115,15 +120,17 @@ def main():
         before, after = trim(work / "system.img")
         if sha256_of(src / "vendor.img") != sha256_of(work / "vendor.img"):
             raise ValueError("Vendor changed")
-        result = pack(work, out / "AVM-Lite.vrom", 9)
+        result = pack(work, out / filename, 9, abi)
         print("AVM Lite bytes", result.stat().st_size)
         with zipfile.ZipFile(result) as z:
             print("Compressed sizes", [(x.filename, x.compress_size) for x in z.infolist()])
-        (out / "AVM-Lite.vrom.sha256").write_text(sha256_of(result) + "  AVM-Lite.vrom\n")
+        (out / (filename + ".sha256")).write_text(f"{sha256_of(result)}  {filename}\n")
         (out / "removed.json").write_text(json.dumps(sorted(before.keys() - after.keys())))
         # Keep the import format unchanged. XZ is only an outer transport.
-        pack(work, Path("AVM-Lite.vrom"), 0)
+        pack(work, Path(filename), 0, abi)
 
 
 if __name__ == "__main__":
-    main()
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--abi", choices=MACHINES, default="arm64-v8a")
+    main(**vars(parser.parse_args()))

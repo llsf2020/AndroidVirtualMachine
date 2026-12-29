@@ -1,9 +1,13 @@
-# AVM arm64 guest components
+# AVM native guest components
 
 The ROM workflow installs device/avm after patching the Android 13 source tree.
 The avm_arm64-userdebug target inherits the ARM64-only redroid product and
 its board layout. The original redroid_arm64_only-userdebug target remains
-available for comparison. Both still depend on experimental prebuilts.
+available for comparison. The avm_x86_64-userdebug product inherits the
+x86_64-only redroid product and board layout while sharing the architecture-neutral
+AVM fragment and bridge implementation in this directory. The historical
+directory name is retained so the existing ARM64 source paths remain stable.
+These products still depend on experimental prebuilts.
 
 The userdebug probe in `/vendor/bin/avm_hw_probe` listens for one record
 for up to three seconds. Enable Simulated battery in the Slot settings

@@ -33,6 +33,23 @@ class TestReuse(unittest.TestCase):
             self.assertEqual(reuse.plan(dict(self.env, REUSE_SYSTEM="70",
                                              REUSE_VENDOR="70"))["partitions"], '["skip"]')
         self.assertEqual(reuse.plan(self.env)["partitions"], '["system", "vendor"]')
+        x86 = dict(self.env, TARGET="avm_x86_64-userdebug")
+        self.assertEqual(reuse.plan(x86)["partitions"], '["system", "vendor"]')
+        with patch("reuse.trusted"), patch("reuse.subprocess.run", self.fake_download):
+            with self.assertRaisesRegex(ValueError, "Wrong product"):
+                reuse.plan(dict(x86, REUSE_VENDOR="70"))
+
+        def x86_download(args, **kwargs):
+            self.fake_download(args, **kwargs)
+            for source in Path(args[-1]).glob("*.source"):
+                source.write_text(source.read_text().replace("avm_arm64", "avm_x86_64"))
+
+        with patch("reuse.trusted"), patch("reuse.subprocess.run", x86_download):
+            result = reuse.plan(dict(x86, REUSE_VENDOR="70"))
+            self.assertEqual(result["partitions"], '["system"]')
+            self.assertEqual((result["number"], result["epoch"]), ("70", "123"))
+            with self.assertRaisesRegex(ValueError, "Wrong product"):
+                reuse.plan(dict(self.env, REUSE_VENDOR="70"))
         with self.assertRaises(ValueError):
             reuse.trusted("../other", "org/test")
         with patch("reuse.output", return_value='{"head_repository":{"full_name":"fork/test"}}'):
