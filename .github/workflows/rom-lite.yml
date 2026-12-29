@@ -18,7 +18,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           set -euo pipefail
-          gh run download 52306411948 -n avm-test-api33-arm64-avm_arm64-userdebug-52306411948-1 -D full
+          gh run download 52442819594 -n AVM-Full-52306411948 -D full
           (cd full && sha256sum -c *.vrom.sha256)
           PYTHONPATH=rom python3 - <<'PY'
           from pathlib import Path
@@ -39,14 +39,6 @@ jobs:
             inventory.txt
           if-no-files-found: error
           retention-days: 7
-      - name: Preserve the unchanged full release candidate
-        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        with:
-          name: AVM-Full-52306411948
-          path: full/
-          compression-level: 0
-          retention-days: 14
-          if-no-files-found: error
       - name: Build Lite from private copies and verify the import archive
         run: |
           python3 rom/lite.py
