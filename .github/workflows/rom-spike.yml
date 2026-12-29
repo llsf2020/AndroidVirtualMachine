@@ -213,10 +213,16 @@ jobs:
           repo list -a > /aosp/projects.txt
           echo "projects: $(wc -l < /aosp/projects.txt)"
           [ -s /aosp/projects.txt ] || { echo "::error::repo list returned no projects"; exit 1; }
-          awk -F' : ' '{print $1}' /aosp/projects.txt | split -l 100 - /aosp/batch.
+          batch_size=100
+          if [[ "$ROM_TARGET" == avm_x86_64-userdebug ]]; then batch_size=25; fi
+          awk -F' : ' '{print $1}' /aosp/projects.txt | split -l "$batch_size" - /aosp/batch.
           for b in /aosp/batch.*; do
             echo "$(date -u +%FT%TZ) syncing $(basename "$b")"
-            repo sync -q -c -j4 --no-tags --no-clone-bundle --optimized-fetch --force-sync --fail-fast $(cat "$b")
+            if [[ "$ROM_TARGET" == avm_x86_64-userdebug ]]; then
+              bash "$GITHUB_WORKSPACE/.github/actions/rom-monitor/sync-batch.sh" "$b"
+            else
+              repo sync -q -c -j4 --no-tags --no-clone-bundle --optimized-fetch --force-sync --fail-fast $(cat "$b")
+            fi
             while read -r p; do
               revision=$(git -C "$p" rev-parse HEAD)
               printf '%s %s\n' "$p" "$revision" >> /aosp/revisions.txt

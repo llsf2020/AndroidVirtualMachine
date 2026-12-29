@@ -33,6 +33,24 @@ assert classify("", "", "snapshot exit=124") == ["snapshot upload failed at leas
 PY
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
+(
+  export PATH="$temp:$PATH" TRACE="$temp/trace"
+  printf 'a\nb\n' > "$temp/batch"
+  printf '#!/bin/bash\nexit 0\n' > "$temp/sleep"
+  cat > "$temp/ionice" <<'SH'
+#!/bin/bash
+echo "$*" >> "$TRACE"
+[[ $(wc -l < "$TRACE") -ge "$PASS_ON" ]]
+SH
+  printf '#!/bin/bash\nshift 2\nexec "$@"\n' > "$temp/nice"
+  chmod +x "$temp/nice" "$temp/ionice" "$temp/sleep"
+  PASS_ON=2 bash sync-batch.sh "$temp/batch"
+  grep -q 'sync -c -j2 .* a b$' "$TRACE"
+  grep -q 'sync -c -j1 .* a b$' "$TRACE"
+  : > "$TRACE"
+  if PASS_ON=4 bash sync-batch.sh "$temp/batch" >/dev/null; then exit 1; fi
+  test "$(wc -l < "$TRACE")" -eq 3
+)
 export BUILD_NUMBER=42 BUILD_DATETIME=100 ROM_PARTITION=system
 echo project > "$temp/versions"
 for product in avm_arm64 redroid_arm64_only avm_x86_64; do
