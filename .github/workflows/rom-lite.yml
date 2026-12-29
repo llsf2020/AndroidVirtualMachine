@@ -39,3 +39,37 @@ jobs:
             inventory.txt
           if-no-files-found: error
           retention-days: 7
+      - name: Preserve the unchanged full release candidate
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: AVM-Full-52306411948
+          path: full/
+          compression-level: 0
+          retention-days: 14
+          if-no-files-found: error
+      - name: Build Lite from private copies and verify the import archive
+        run: |
+          python3 rom/lite.py
+          (cd lite && sha256sum -c AVM-Lite.vrom.sha256)
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: AVM-Lite
+          path: lite/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7
+      - name: Measure an optional lossless XZ download
+        run: |
+          set -eo pipefail
+          mkdir transfer
+          sha256sum AVM-Lite.vrom > transfer/AVM-Lite.vrom.sha256
+          xz -T2 -9 -c AVM-Lite.vrom > transfer/AVM-Lite.vrom.xz
+          xz -dc transfer/AVM-Lite.vrom.xz | cmp - AVM-Lite.vrom
+          stat -c '%n %s' lite/AVM-Lite.vrom transfer/AVM-Lite.vrom.xz >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        with:
+          name: AVM-Lite-XZ
+          path: transfer/
+          if-no-files-found: error
+          compression-level: 0
+          retention-days: 7

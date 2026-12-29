@@ -41,7 +41,7 @@ def build(args: argparse.Namespace) -> Path:
     }
     out = Path(args.output)
     compression = zipfile.ZIP_DEFLATED if getattr(args, "compress", False) else zipfile.ZIP_STORED
-    with zipfile.ZipFile(out, "w", compression, allowZip64=True, compresslevel=1) as zf:
+    with zipfile.ZipFile(out, "w", compression, allowZip64=True, compresslevel=getattr(args, "compresslevel", 1)) as zf:
         zf.writestr("manifest.json", json.dumps(manifest, indent=2) + "\n")
         for name, path in present.items():
             zf.write(path, name)

@@ -8,6 +8,7 @@ import unittest
 import zipfile
 from pathlib import Path
 
+from lite import OPTIONAL, trim
 from package_slot import package, verify
 from package_vrom import build, sha256_of
 
@@ -37,6 +38,20 @@ class SlotPackageTest(unittest.TestCase):
         self.top = Path(tmp.name)
         self.products = self.top / "products"
         self.out = self.top / "out"
+
+    def test_lite(self):
+        root = self.top / "root/system"
+        for name in ("bin/init", "app/keep/keep.apk", *(f"app/{n}/{n}.apk" for n in OPTIONAL)):
+            (root / name).parent.mkdir(parents=True, exist_ok=True)
+            (root / name).write_bytes(name.encode() * 1000)
+        image = self.top / "system.img"
+        subprocess.run(["mke2fs", "-q", "-F", "-t", "ext4", "-d", root.parent, image, "8M"], check=True)
+        before, after = trim(image)
+        self.assertEqual(len(before), 4)
+        self.assertEqual(set(after), {"/system/bin/init", "/system/app/keep/keep.apk"})
+        self.assertNotIn(b"app/Traceur/Traceur.apk" * 2, image.read_bytes())
+        with self.assertRaises(ValueError):
+            trim(image)
 
     def test_round_trip(self):
         src = fixture(self.products)
