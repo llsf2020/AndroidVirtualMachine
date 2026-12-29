@@ -321,6 +321,12 @@ jobs:
           echo "build budget: $((budget / 60)) min, jobs: $BUILD_JOBS" | tee -a /aosp/build.log
           # Ninja -j alone does not reserve resources for the runner.
           cpu_limit="$(($(nproc) - 1)).5"
+          cpu_options=()
+          if [[ "$LUNCH_TARGET" == avm_x86_64-userdebug && "$ROM_PARTITION" == system ]]; then
+            # Prefer the runner during contention, let Ninja borrow otherwise idle CPU.
+            cpu_limit="$(($(nproc) - 1)).9"
+            cpu_options=(--cpu-shares 256)
+          fi
           ram_mb=$(awk '/^MemTotal:/ {print int($2/1024)-2560}' /proc/meminfo)
           (( ram_mb >= 8192 )) || { echo "::error::Too little RAM for Soong"; exit 1; }
           # Keep the tested graph-generation memory profile independent of
@@ -337,7 +343,7 @@ jobs:
           trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
           rc=0
           timeout --signal=INT --kill-after=120 "$budget" docker run --name "$container" \
-            --cpus "$cpu_limit" --memory "${ram_mb}m" --memory-swap "$((ram_mb + 18432))m" \
+            --cpus "$cpu_limit" "${cpu_options[@]}" --memory "${ram_mb}m" --memory-swap "$((ram_mb + 18432))m" \
             -e GOMAXPROCS -e GOMEMLIMIT -e NINJA_HIGHMEM_NUM_JOBS=1 \
             -e CC_WRAPPER=/usr/bin/ccache -e USE_CCACHE=true -e CCACHE_DIR=/aosp/ccache -e CCACHE_COMPILERCHECK=content \
             -e ROM_PARTITION -e BUILD_NUMBER -e BUILD_DATETIME \
