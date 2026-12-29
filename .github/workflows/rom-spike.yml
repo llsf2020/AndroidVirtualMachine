@@ -286,7 +286,22 @@ jobs:
           key: ninja-v1-${{ github.sha }}-${{ matrix.partition }}-${{ inputs.resume_run }}-latest
           restore-keys: |
             ninja-v1-${{ github.sha }}-${{ matrix.partition }}-${{ inputs.resume_run }}-
-          fail-on-cache-miss: true
+          fail-on-cache-miss: false
+
+      - name: Recover the early checkpoint if the runner disconnected
+        if: inputs.resume_run != ''
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN: ${{ inputs.resume_run }}
+        run: |
+          set -euo pipefail
+          if [[ -f /aosp/checkpoint/state.json ]]; then exit 0; fi
+          prefix="early-$ROM_PARTITION-$SOURCE_RUN-"
+          artifact=$(gh api --paginate "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN/artifacts?per_page=100" |
+            jq -ser --arg prefix "$prefix" '[.[].artifacts[] | select(.expired == false and (.name | startswith($prefix)))] | max_by(.created_at).name // empty')
+          gh run download "$SOURCE_RUN" -n "$artifact" -D /aosp/recover
+          mkdir -p /aosp/checkpoint
+          zstd -dc /aosp/recover/early.tar.zst | python3 .github/actions/rom-monitor/checkpoint.py unpack
 
       - name: Verify checkpoint before restoring completed objects
         if: inputs.resume_run != ''
@@ -307,7 +322,7 @@ jobs:
           RUN apt-get update -qq && apt-get install -y -qq git-core gnupg flex bison build-essential \
               zip curl zlib1g-dev libc6-dev-i386 libncurses5 lib32ncurses5-dev x11proto-core-dev \
               libx11-dev lib32z1-dev libgl1-mesa-dev libxml2-utils xsltproc unzip fontconfig \
-              ccache python3 python-is-python3 rsync bc cpio openssl libssl-dev procps >/dev/null
+              util-linux ccache python3 python-is-python3 rsync bc cpio openssl libssl-dev procps >/dev/null
           EOF
           # No COPY instructions. Keep the AOSP source out of the Docker context.
           docker build -t aosp-builder - < /aosp/Dockerfile 2>&1 | tee /aosp/build.log
@@ -322,12 +337,17 @@ jobs:
           # Ninja -j alone does not reserve resources for the runner.
           cpu_limit="$(($(nproc) - 1)).5"
           cpu_options=()
+          reserve=2560
           if [[ "$LUNCH_TARGET" == avm_x86_64-userdebug && "$ROM_PARTITION" == system ]]; then
             # Prefer the runner during contention, let Ninja borrow otherwise idle CPU.
             cpu_limit="$(($(nproc) - 1)).9"
             cpu_options=(--cpu-shares 256)
+            reserve=3328
+            export AVM_GUARD=1
+            cp .github/actions/rom-monitor/java-guard.sh /aosp/java-guard.sh
+            echo "$REVISION_HASH" > "$RUNNER_TEMP/rom-monitor/revision"
           fi
-          ram_mb=$(awk '/^MemTotal:/ {print int($2/1024)-2560}' /proc/meminfo)
+          ram_mb=$(awk -v reserve="$reserve" '/^MemTotal:/ {print int($2/1024)-reserve}' /proc/meminfo)
           (( ram_mb >= 8192 )) || { echo "::error::Too little RAM for Soong"; exit 1; }
           # Keep the tested graph-generation memory profile independent of
           # the number of concurrent compiler commands in the main build.

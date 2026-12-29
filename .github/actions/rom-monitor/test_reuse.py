@@ -1,4 +1,6 @@
 import hashlib
+import io
+import tarfile
 from pathlib import Path
 import tempfile
 import unittest
@@ -63,6 +65,25 @@ class TestReuse(unittest.TestCase):
         (self.base / "system.img").write_bytes(b"corrupt")
         with self.assertRaises(ValueError):
             reuse.metadata(self.base, "system", "avm_arm64")
+
+    def test_early_archive(self):
+        for name, kind in [("out/x.o", tarfile.REGTYPE), ("../outside", tarfile.REGTYPE),
+                           ("out/link", tarfile.SYMTYPE), ("other", tarfile.REGTYPE)]:
+            stream = io.BytesIO()
+            with tarfile.open(fileobj=stream, mode="w") as archive:
+                item = tarfile.TarInfo(name)
+                item.type = kind
+                item.size = 1
+                item.mtime = 1234
+                archive.addfile(item, io.BytesIO(b"x"))
+            stream.seek(0)
+            if name == "out/x.o":
+                checkpoint.unpack(stream, self.base)
+                self.assertEqual((self.base / name).read_bytes(), b"x")
+                self.assertEqual((self.base / name).stat().st_mtime, 1234)
+            else:
+                with self.assertRaises(ValueError):
+                    checkpoint.unpack(stream, self.base)
 
     def test_checkpoint(self):
         env = dict.fromkeys(checkpoint.IDENTITY, "same")

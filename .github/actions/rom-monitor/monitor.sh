@@ -47,6 +47,15 @@ while [[ ! -e "$dir/stop" ]]; do
     ps -eo pid,comm,rss,pcpu --sort=-rss | head -9
   } >> "$dir/resources.log" 2>&1
 
+  if [[ -f "$dir/revision" && ! -e "$dir/early-started" && -s "$src/src/out/.ninja_log" ]] &&
+     tail -c 65536 "$src/build.log" | grep -aEq '\[ *[89][0-9]% [0-9]+/[0-9]{5,}\]'; then
+    touch "$dir/early-started"
+    (
+      bash early.sh "$node" "$dir" "$uploader"
+      echo "early checkpoint exit=$?"
+    ) &
+  fi
+
   # Keep each upload bounded even late in the build. Retain the full local log.
   if (( sample % cadence == 0 )) && ! kill -0 "${upload_pid:-invalid}" 2>/dev/null; then
     tail -n 1200 "$dir/resources.log" > "$dir/snapshot/resources.log"

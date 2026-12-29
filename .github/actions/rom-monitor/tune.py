@@ -14,7 +14,7 @@ JVM_RULES = {
 }
 
 
-def limit_jvm(text, rules):
+def limit_jvm(text, rules, guard=False):
     # Allow one frontend and one dexer concurrently. D8/R8 also compete
     # with Rust and link tasks for the existing high-memory slot.
     if "javac" in rules:
@@ -29,7 +29,14 @@ def limit_jvm(text, rules):
             r'[ \t]+blueprint\.RuleParams\{\n([ \t]+)(?=Command:)'
         )
         pool = POOL if rule in ("d8", "r8") else JAVA_POOL
-        text, count = re.subn(pattern, lambda m: m[0] + pool + "\n" + m[1], text)
+        pattern += r"(Command:[ \t]*)"
+        gate = '". /aosp/java-guard.sh && " + ' if guard else ""
+
+        def inject(match):
+            head = match[0][:-len(match[2])]
+            return head + pool + "\n" + match[1] + match[2] + gate
+
+        text, count = re.subn(pattern, inject, text)
         if count != 1:
             raise ValueError(f"Unexpected Android 13 rule for {rule}")
     return text
@@ -53,7 +60,7 @@ def tune(src, settings):
         changes[path] = text.replace(old, replacement)
     for name, rules in JVM_RULES.items():
         path = src / "build/soong/java" / name
-        changes[path] = limit_jvm(path.read_text(), rules)
+        changes[path] = limit_jvm(path.read_text(), rules, os.environ.get("AVM_GUARD") == "1")
     for path, text in changes.items():
         path.write_text(text)
 

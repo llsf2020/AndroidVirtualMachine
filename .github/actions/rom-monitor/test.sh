@@ -11,6 +11,9 @@ for filename, rules in JVM_RULES.items():
     for rule in (*rules, "zip"):
         source += f'pctx.RemoteStaticRules("{rule}",\n  blueprint.RuleParams{{\n    Command: "test",\n  }})\n'
     tuned = limit_jvm(source, rules)
+    guarded = limit_jvm(source, rules, guard=True)
+    assert guarded.count('Command: ". /aosp/java-guard.sh && " + "test"') == len(rules)
+    assert guarded.replace('". /aosp/java-guard.sh && " + ', '') == tuned
     assert tuned.count(DECL) == int(filename == "builder.go")
     assert tuned.count(JAVA_POOL) == (0 if filename == "dex.go" else 2)
     assert tuned.count(POOL) == (2 if filename == "dex.go" else 0)
@@ -85,6 +88,21 @@ for product in avm_arm64 redroid_arm64_only avm_x86_64; do
   cmp "$fixture/system/system.img" "$fixture/out/$product/system.img"
 done
 if [[ $(uname -s) == Linux ]]; then
+  (
+    source ./java-guard.sh
+    [[ "$JAVA_TOOL_OPTIONS" == *ActiveProcessorCount=2* ]]
+    echo 1000 > "$temp/memory.max"
+    echo 'anon 740' > "$temp/memory.stat"
+    avm_guard_java "$temp"
+    /usr/bin/flock -n -s /tmp/avm-java.lock true
+    echo 'anon 750' > "$temp/memory.stat"
+    avm_guard_java "$temp"
+    if /usr/bin/flock -n -s /tmp/avm-java.lock true; then exit 1; fi
+    echo 'anon 300' > "$temp/memory.stat"
+    echo 2147483648 > "$temp/memory.swap.current"
+    avm_guard_java "$temp"
+    if /usr/bin/flock -n -s /tmp/avm-java.lock true; then exit 1; fi
+  )
   mkdir "$temp/logs"
   echo '[ 25% 1/4] testing' > "$temp/build.log"
   echo 2000000000 > "$temp/logs/deadline"

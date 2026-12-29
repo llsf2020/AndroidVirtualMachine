@@ -5,6 +5,7 @@ from pathlib import Path
 import shutil
 import subprocess
 import sys
+import tarfile
 
 IDENTITY = ("GITHUB_SHA", "REVISION_HASH", "ROM_PARTITION", "ROM_TARGET",
             "LOCAL_MANIFESTS_SHA", "REDROID_PATCHES_SHA")
@@ -77,6 +78,33 @@ def restore(src, dest, env):
     print(f"Restored {len(files)} Ninja files; Ninja validates command and input freshness")
 
 
+def unpack(stream, dest):
+    remaining = BUDGET + 65536
+    with tarfile.open(fileobj=stream, mode="r|") as archive:
+        for member in archive:
+            path = Path(member.name)
+            if path.is_absolute() or ".." in path.parts or not (member.isdir() or member.isfile()):
+                raise ValueError("Unsafe checkpoint entry")
+            if member.isdir():
+                continue
+            remaining -= member.size
+            if remaining < 0 or not (path == Path("state.json") or path.is_relative_to("out")):
+                raise ValueError("Unexpected checkpoint file")
+            target = dest / path
+            target.parent.mkdir(parents=True, exist_ok=True)
+            with archive.extractfile(member) as source, target.open("xb") as output:
+                shutil.copyfileobj(source, output)
+            os.utime(target, (member.mtime, member.mtime))
+    # Consume tar padding before the zstd producer closes the pipe.
+    while stream.read(65536):
+        pass
+
+
 if __name__ == "__main__":
-    {"save": save, "restore": restore}[sys.argv[1]](
-        Path(os.environ["SRC"]).resolve(), Path("/aosp/checkpoint"), os.environ)
+    src = Path(os.environ["SRC"]).resolve()
+    if sys.argv[1] == "unpack":
+        unpack(sys.stdin.buffer, Path("/aosp/checkpoint"))
+    elif sys.argv[1] == "early":
+        save(src, Path(sys.argv[2]), os.environ, 2 * 1024**3)
+    else:
+        {"save": save, "restore": restore}[sys.argv[1]](src, Path("/aosp/checkpoint"), os.environ)
