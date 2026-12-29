@@ -420,6 +420,7 @@ void Instance::poll() {
     }
     if (exited(keeper_pid_, &code)) {
         keeper_pid_ = -1;
+        if (code == 63) return fail("Guest init exited with 63. Check that its ELF architecture and type match this host.");
         return fail("Android stopped (init exited with " + std::to_string(code) + ")");
     }
     if (exited(binderd_pid_, &code)) {

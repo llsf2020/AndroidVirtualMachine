@@ -32,6 +32,11 @@ Update this file in the same commit as the work it describes.
 - [ ] New app icon.
 - [ ] Boot Waydroid LineageOS 20 (`waydroid_arm64_only`) on at least one
       test device; record device, host Android version, result.
+- [x] AVM Android 13 arm64 full build imported on the Android 14 x86_64
+      emulator. Slot 1 unpacked both images and started display and audio.
+      The loader rejected AArch64 init with exit 63. Rootless compatibility
+      now checks the primary host ABI even when Android advertises translated
+      app ABIs. Guest boot and HAL registration still need an arm64 host.
 - [x] CI check that fails on analytics/telemetry/ads/push dependencies
       (`scripts/ci/check-no-telemetry.sh`).
 

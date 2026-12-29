@@ -201,4 +201,14 @@ class AbiCompatTest {
             AbiCompat.X86,
         )
     }
+
+    @Test
+    fun `rootless init requires a matching primary 64 bit architecture`() {
+        val arm = rom("arm64-v8a").copy(kind = "waydroid")
+        val translated = listOf("x86_64", "arm64-v8a")
+        assertThat(AbiCompat.romRunMode(arm, translated)).isEqualTo(AbiCompat.RunMode.UNAVAILABLE)
+        assertThat(AbiCompat.romRunMode(arm, listOf("arm64-v8a"))).isEqualTo(AbiCompat.RunMode.NATIVE)
+        assertThat(AbiCompat.romRunMode(rom("x86_64").copy(kind = "waydroid"), translated)).isEqualTo(AbiCompat.RunMode.NATIVE)
+        assertThat(AbiCompat.romRunMode(arm.copy(kind = "vine"), translated)).isEqualTo(AbiCompat.RunMode.QEMU)
+    }
 }

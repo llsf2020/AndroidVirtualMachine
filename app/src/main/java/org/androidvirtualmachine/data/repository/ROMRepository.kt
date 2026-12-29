@@ -179,6 +179,7 @@ class ROMRepository @Inject constructor(@ApplicationContext private val context:
                 has32BitSupport = entry.has32BitSupport,
                 releaseDate = entry.releaseDate,
                 isLocal = true,
+                kind = entry.kind,
                 localPath = dest.absolutePath,
                 isDownloaded = true,
                 downloadState = ROMDownloadState.READY,
@@ -194,13 +195,20 @@ class ROMRepository @Inject constructor(@ApplicationContext private val context:
         ZipFile(vromFile).use { zip ->
             val entry = zip.getEntry("manifest.json") ?: error("manifest.json not found in archive")
             val text = zip.getInputStream(entry).bufferedReader().use { it.readText() }
-            return json.decodeFromString(text)
+            val manifest = json.decodeFromString<VromManifestEntry>(text)
+            // Match the provisioning engine, including archives predating the kind field.
+            return manifest.copy(kind = if (zip.getEntry("ramdisk.img") == null) "waydroid" else "vine")
         }
     }
 
     private fun loadLocalRoms(): List<ROMImage> {
         if (!localRomsFile.exists()) return emptyList()
-        return runCatching { json.decodeFromString<List<ROMImage>>(localRomsFile.readText()) }.getOrDefault(emptyList())
+        return runCatching { json.decodeFromString<List<ROMImage>>(localRomsFile.readText()) }.getOrDefault(emptyList()).map { rom ->
+            if (rom.kind.isNotEmpty()) return@map rom
+            runCatching {
+                rom.copy(kind = readVromManifest(File(romsDir, "${rom.id}.vrom")).kind)
+            }.getOrDefault(rom)
+        }
     }
 
     private fun saveLocalRoms() {
@@ -257,6 +265,7 @@ class ROMRepository @Inject constructor(@ApplicationContext private val context:
         val supportedAbis: List<String>,
         val has32BitSupport: Boolean = false,
         val releaseDate: String = "",
+        val kind: String = "",
     )
 
     companion object {

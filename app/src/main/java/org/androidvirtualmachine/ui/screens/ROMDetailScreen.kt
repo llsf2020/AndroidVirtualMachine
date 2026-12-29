@@ -77,7 +77,7 @@ fun ROMDetailScreen(
                 Text("Guest ABIs on this device", style = MaterialTheme.typography.labelLarge)
                 Spacer(Modifier.height(8.dp))
                 rom.supportedAbis.forEach { abi ->
-                    val runMode = AbiCompat.hostCanRun(abi, hostAbis)
+                    val runMode = AbiCompat.guestMode(rom, abi, hostAbis)
                     Row(
                         Modifier.fillMaxWidth().padding(vertical = 4.dp),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -100,21 +100,26 @@ fun ROMDetailScreen(
             Spacer(Modifier.weight(1f))
 
             val unavailable = uiState.runMode == AbiCompat.RunMode.UNAVAILABLE
+            if (unavailable) {
+                val message = if (rom.kind == "waydroid") {
+                    "Rootless requires a matching 64-bit CPU. Guest: ${rom.supportedAbis.joinToString()}, host: ${hostAbis.firstOrNull()}."
+                } else {
+                    "This ROM isn't compatible with your device's CPU architecture."
+                }
+                Text(message, color = MaterialTheme.colorScheme.error)
+            }
             when {
-                unavailable -> Text(
-                    "This ROM isn't compatible with your device's CPU architecture.",
-                    color = MaterialTheme.colorScheme.error,
-                )
                 rom.isDownloaded -> Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
                     OutlinedButton(onClick = vm::delete, modifier = Modifier.weight(1f)) {
                         Icon(Icons.Filled.Delete, contentDescription = null, modifier = Modifier.size(18.dp))
                         Spacer(Modifier.width(8.dp))
                         Text("Delete")
                     }
-                    Button(onClick = { onCreateInstance(rom.id) }, modifier = Modifier.weight(1f)) {
+                    Button(onClick = { onCreateInstance(rom.id) }, enabled = !unavailable, modifier = Modifier.weight(1f)) {
                         Text("Create Instance")
                     }
                 }
+                unavailable -> Unit
                 uiState.progress?.state == ROMDownloadState.DOWNLOADING -> {
                     val pct = uiState.progress?.progressPercent ?: 0
                     LinearProgressIndicator(

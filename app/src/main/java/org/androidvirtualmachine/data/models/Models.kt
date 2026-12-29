@@ -53,6 +53,7 @@ data class ROMImage(
     val localPath: String? = null,
     val isDownloaded: Boolean = false,
     val downloadState: ROMDownloadState = ROMDownloadState.NOT_DOWNLOADED,
+    val kind: String = "",
 )
 
 enum class ROMDownloadState {

@@ -63,8 +63,19 @@ object AbiCompat {
         }
     }
 
+    fun guestMode(rom: ROMImage, abi: String, hostAbis: List<String>): RunMode {
+        if (rom.kind != "waydroid") return hostCanRun(abi, hostAbis)
+        // tawcroot loads a native ELF64 init directly. Android's secondary
+        // translated app ABIs cannot run a different-architecture guest.
+        return if (abi == hostAbis.firstOrNull() && (abi == ARM64_V8A || abi == X86_64)) {
+            RunMode.NATIVE
+        } else {
+            RunMode.UNAVAILABLE
+        }
+    }
+
     fun romRunMode(rom: ROMImage, hostAbis: List<String> = currentHostAbis()): RunMode = rom.supportedAbis
-        .map { hostCanRun(it, hostAbis) }
+        .map { guestMode(rom, it, hostAbis) }
         .minByOrNull { it.ordinal }
         ?: RunMode.UNAVAILABLE
 }

@@ -117,14 +117,14 @@ private fun ROMCard(
     onDelete: () -> Unit,
     onClick: () -> Unit,
 ) {
-    val runMode = remember(rom.id, hostAbis) { AbiCompat.romRunMode(rom, hostAbis) }
+    val runMode = remember(rom, hostAbis) { AbiCompat.romRunMode(rom, hostAbis) }
     val unavailable = runMode == AbiCompat.RunMode.UNAVAILABLE
 
     ElevatedCard(
         onClick = onClick,
         shape = RoundedCornerShape(16.dp),
         elevation = CardDefaults.elevatedCardElevation(defaultElevation = 2.dp),
-        enabled = !unavailable,
+        enabled = !unavailable || rom.isDownloaded,
     ) {
         Column(modifier = Modifier.padding(16.dp)) {
             Row(
