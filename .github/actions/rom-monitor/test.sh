@@ -88,9 +88,10 @@ for product in avm_arm64 redroid_arm64_only avm_x86_64; do
   cmp "$fixture/system/system.img" "$fixture/out/$product/system.img"
 done
 if [[ $(uname -s) == Linux ]]; then
-  (
-    source ./java-guard.sh
-    [[ "$JAVA_TOOL_OPTIONS" == *ActiveProcessorCount=2* ]]
+  /bin/sh -eu -s "$temp" <<'GUARD'
+    temp=$1
+    . ./java-guard.sh
+    echo "$JAVA_TOOL_OPTIONS" | grep -q ActiveProcessorCount=2
     echo 1000 > "$temp/memory.max"
     echo 'anon 740' > "$temp/memory.stat"
     avm_guard_java "$temp"
@@ -102,7 +103,10 @@ if [[ $(uname -s) == Linux ]]; then
     echo 2147483648 > "$temp/memory.swap.current"
     avm_guard_java "$temp"
     if /usr/bin/flock -n -s /tmp/avm-java.lock true; then exit 1; fi
-  )
+    echo max > "$temp/memory.max"
+    avm_guard_java "$temp"
+    if /usr/bin/flock -n -s /tmp/avm-java.lock true; then exit 1; fi
+GUARD
   mkdir "$temp/logs"
   echo '[ 25% 1/4] testing' > "$temp/build.log"
   echo 2000000000 > "$temp/logs/deadline"

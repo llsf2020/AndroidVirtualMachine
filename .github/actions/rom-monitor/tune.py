@@ -56,7 +56,11 @@ def tune(src, settings):
         if text.count(old) != 1 or POOL in text:
             raise ValueError(f"Unexpected Android 13 rule in {name}")
         if replacement is None:
-            replacement = POOL + '\n\t\t\t' + old
+            if os.environ.get("AVM_GUARD") == "1":
+                command = old.replace('Command: "', 'Command: ". /aosp/java-guard.sh && ', 1)
+            else:
+                command = old
+            replacement = POOL + '\n\t\t\t' + command
         changes[path] = text.replace(old, replacement)
     for name, rules in JVM_RULES.items():
         path = src / "build/soong/java" / name
