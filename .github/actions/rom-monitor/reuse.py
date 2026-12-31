@@ -52,7 +52,24 @@ def plan(env):
     product = env["TARGET"].split("-")[0]
     missing, identities = [], set()
     resume = env.get("RESUME_RUN")
-    for part in PARTS:
+    offline = env.get("OFFLINE_VENDOR_SOURCE", "")
+    if offline:
+        # Opt-in System-only mode: the operator keeps the digest-verified
+        # Vendor image offline. Never package/publish a ROM in this mode.
+        # Match the actual synced AOSP revisions before compiling.
+        if not build or any(env.get("REUSE_" + part.upper()) for part in PARTS):
+            raise ValueError("Offline Vendor identity requires a System-only build without remote partition reuse")
+        match = re.fullmatch(
+            r"([1-9][0-9]{0,19}) ([1-9][0-9]{0,19}) " + re.escape(product) + r" ([a-f0-9]{64})",
+            offline,
+        )
+        if not match:
+            raise ValueError("Invalid offline Vendor identity or product")
+        number, epoch, revisions = match.groups()
+        trusted(number, env["GITHUB_REPOSITORY"])
+        identities.add(f"{number} {epoch} {product}\n{revisions}  -\n")
+        missing.append("system")
+    for part in (() if offline else PARTS):
         run = env.get("REUSE_" + part.upper())
         if not run:
             missing.append(part)

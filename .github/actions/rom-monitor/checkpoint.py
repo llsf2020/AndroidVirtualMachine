@@ -62,8 +62,9 @@ def restore(src, dest, env):
     if (meta["number"], meta["epoch"]) != (env["BUILD_NUMBER"], env["BUILD_DATETIME"]):
         raise ValueError("Checkpoint build identity mismatch")
     data = dest / "out"
-    if (src / "out").exists() or not (data / ".ninja_log").is_file():
-        raise ValueError("Expected a clean tree and Ninja log")
+    if ({p.name for p in dest.iterdir()} != {"out", "state.json"}
+            or (src / "out").exists() or not (data / ".ninja_log").is_file()):
+        raise ValueError("Expected a clean tree and complete checkpoint directory")
     files = [p for p in data.rglob("*") if not p.is_dir()]
     if (len(files) != meta["count"] or sum(p.stat().st_size for p in files) != meta["size"]
             or any(p.resolve() != p or not p.is_file() for p in files)):
@@ -75,6 +76,10 @@ def restore(src, dest, env):
                     ")", "-prune", "-o", "-type", "f", "-exec", "touch", "-d",
                     "@" + env["BUILD_DATETIME"], "{}", "+"], check=True)
     shutil.move(data, src / "out")
+    # Consume only the verified checkpoint. A later checkpoint from this run
+    # must use the same cache path, not collide with the old state.json.
+    (dest / "state.json").unlink()
+    dest.rmdir()
     print(f"Restored {len(files)} Ninja files; Ninja validates command and input freshness")
 
 

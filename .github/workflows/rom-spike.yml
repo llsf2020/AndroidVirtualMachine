@@ -29,6 +29,9 @@ on:
       resume_run:
         description: Same-commit run ID with checkpoints for unfinished partitions (optional)
         type: string
+      offline_vendor_source:
+        description: Verified local Vendor identity (number epoch product revision_hash); build System only, no packaging
+        type: string
       build_jobs:
         description: Parallel Ninja jobs (Soong graph generation stays single-threaded)
         type: choice
@@ -73,6 +76,7 @@ jobs:
           REUSE_VENDOR: ${{ inputs.reuse_vendor }}
           REUSE_SYSTEM: ${{ inputs.reuse_system }}
           RESUME_RUN: ${{ inputs.resume_run }}
+          OFFLINE_VENDOR_SOURCE: ${{ inputs.offline_vendor_source }}
         run: python3 .github/actions/rom-monitor/reuse.py
 
       - name: Keep build identity for a later continuation
@@ -338,11 +342,15 @@ jobs:
           cpu_limit="$(($(nproc) - 1)).5"
           cpu_options=()
           reserve=2560
+          graph_reserve=2560
           if [[ "$LUNCH_TARGET" == avm_x86_64-userdebug && "$ROM_PARTITION" == system ]]; then
-            # Prefer the runner during contention, let Ninja borrow otherwise idle CPU.
+            # Retain 2 GiB for the host. The j2 run hit the 12.65 GiB cgroup
+            # ceiling with available host RAM and swap; allow more build RAM,
+            # without raising the previous Soong graph-generation GC target.
             cpu_limit="$(($(nproc) - 1)).9"
             cpu_options=(--cpu-shares 256)
-            reserve=3328
+            reserve=2048
+            graph_reserve=3328
             export AVM_GUARD=1
             cp .github/actions/rom-monitor/java-guard.sh /aosp/java-guard.sh
             echo "$REVISION_HASH" > "$RUNNER_TEMP/rom-monitor/revision"
@@ -352,7 +360,8 @@ jobs:
           # Keep the tested graph-generation memory profile independent of
           # the number of concurrent compiler commands in the main build.
           export GOMAXPROCS=1
-          export GOMEMLIMIT="$((ram_mb - 2048))MiB"
+          graph_ram_mb=$(awk -v reserve="$graph_reserve" '/^MemTotal:/ {print int($2/1024)-reserve}' /proc/meminfo)
+          export GOMEMLIMIT="$((graph_ram_mb - 2048))MiB"
           # Blueprint deliberately starts the builder with env -i. Set the
           # GC target there too, including on Go versions before GOMEMLIMIT.
           python3 .github/actions/rom-monitor/tune.py | tee -a /aosp/build.log
@@ -484,7 +493,7 @@ jobs:
   package:
     needs: [prepare, spike]
     if: >-
-      !cancelled() && inputs.build && needs.prepare.result == 'success' &&
+      !cancelled() && inputs.build && inputs.offline_vendor_source == '' && needs.prepare.result == 'success' &&
       (needs.spike.result == 'success' || (needs.spike.result == 'skipped' && inputs.reuse_system != '' && inputs.reuse_vendor != '')) &&
       startsWith(inputs.aosp_tag, 'android-13.')
     runs-on: ubuntu-24.04

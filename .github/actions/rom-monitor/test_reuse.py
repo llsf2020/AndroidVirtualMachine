@@ -58,6 +58,23 @@ class TestReuse(unittest.TestCase):
             with self.assertRaises(ValueError):
                 reuse.trusted("70", "org/test")
 
+    def test_offline_vendor_system_only(self):
+        x86 = dict(self.env, TARGET="avm_x86_64-userdebug")
+        descriptor = "70 123 avm_x86_64 " + "a" * 64
+        with patch("reuse.trusted") as trusted, patch("reuse.subprocess.run") as run:
+            result = reuse.plan(dict(x86, OFFLINE_VENDOR_SOURCE=descriptor))
+            self.assertEqual(result["partitions"], '["system"]')
+            self.assertEqual((result["number"], result["epoch"], result["revisions"]), ("70", "123", "a" * 64))
+            trusted.assert_called_once_with("70", x86["GITHUB_REPOSITORY"])
+            run.assert_not_called()  # The expired remote Vendor archive is not downloaded.
+            for extra in (dict(REUSE_VENDOR="70"), dict(REUSE_SYSTEM="70"), dict(BUILD="false")):
+                with self.assertRaises(ValueError):
+                    reuse.plan(dict(x86, OFFLINE_VENDOR_SOURCE=descriptor, **extra))
+            for invalid in ("70 123 avm_arm64 " + "a" * 64, "70 123 avm_x86_64 invalid",
+                            "0 123 avm_x86_64 " + "a" * 64, descriptor + "\nextra"):
+                with self.assertRaises(ValueError):
+                    reuse.plan(dict(x86, OFFLINE_VENDOR_SOURCE=invalid))
+
     def test_wrong_partition(self):
         self.fake_download(["-n", "partition-system-70", str(self.base)])
         with self.assertRaises(ValueError):
@@ -104,8 +121,22 @@ class TestReuse(unittest.TestCase):
         for key in (*checkpoint.IDENTITY, "BUILD_NUMBER", "BUILD_DATETIME"):
             with self.assertRaises(ValueError):
                 checkpoint.restore(target, dest, dict(env, **{key: "changed"}))
+        unknown = dest / "unexpected"
+        unknown.write_text("keep")
+        with self.assertRaises(ValueError):
+            checkpoint.restore(target, dest, env)
+        self.assertEqual(unknown.read_text(), "keep")
+        self.assertTrue((dest / "out").exists())
+        self.assertFalse((target / "out").exists())
+        unknown.unlink()
         checkpoint.restore(target, dest, env)
+        self.assertFalse(dest.exists())
         self.assertEqual(sorted(p.name for p in (target / obj.relative_to(src)).iterdir()), ["a.o", "b.o"])
+        # A resumed run must be able to save another checkpoint after failure.
+        # restore() consumed the old checkpoint, so the destination is reusable.
+        checkpoint.save(target, dest, env, 1024)
+        self.assertTrue((dest / "state.json").is_file())
+        self.assertEqual((dest / "out/soong/.intermediates/module/a.o").read_bytes(), b"x" * 4)
 
 
 if __name__ == "__main__":
