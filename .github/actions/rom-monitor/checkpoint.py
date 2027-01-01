@@ -9,12 +9,46 @@ import tarfile
 
 IDENTITY = ("GITHUB_SHA", "REVISION_HASH", "ROM_PARTITION", "ROM_TARGET",
             "LOCAL_MANIFESTS_SHA", "REDROID_PATCHES_SHA")
-BUDGET = 3 * 1024**3
+GIB = 1024**3
+BUDGET = 8 * GIB
+EARLY_BUDGET = 4 * GIB
+DISK_RESERVE = 12 * GIB
+# Bound the current run's two raw cache payloads below the free storage limit,
+# even if compression is ineffective. Leave room for archive overhead.
+CACHE_PAIR_BUDGET = 9 * GIB
+
+
+def disk_budget(cap, free):
+    # Leave room for the live build, ccache and a compressed archive. A
+    # checkpoint may be smaller than the cap, but never fill the volume.
+    return min(cap, max(0, (free - DISK_RESERVE) // 2))
+
+
+def pair_budget(cap, compiler_bytes):
+    return min(cap, max(0, CACHE_PAIR_BUDGET - compiler_bytes))
+
+
+def budget_for(src, cap, final=False):
+    free = shutil.disk_usage(src).free
+    if final:
+        ccache = src.parent / "ccache"
+        compiler_bytes = sum(p.stat().st_size for p in ccache.rglob("*")
+                             if p.is_file() and not p.is_symlink())
+        cap = pair_budget(cap, compiler_bytes)
+        print(f"Compiler cache {compiler_bytes} bytes; paired checkpoint cap {cap}")
+    budget = disk_budget(cap, free)
+    if budget < 256 * 1024**2:
+        raise ValueError("Insufficient free disk for safe checkpoint")
+    print(f"Checkpoint budget {budget} bytes (disk free {free})")
+    return budget
 
 
 def completed(out):
     # Only include logged, complete outputs. Never copy the graph, tools or
     # final images. Ninja recreates missing dependencies on the next job.
+    # Retain the most recent timing for each output, then prioritize costly
+    # edges rather than the first files in log order.
+    durations = {}
     with (out / ".ninja_log").open(errors="replace") as log:
         for line in log:
             fields = line.rstrip("\n").split("\t")
@@ -23,7 +57,12 @@ def completed(out):
             path = Path(fields[3])
             if (path.is_relative_to("out/soong/.intermediates") and ".." not in path.parts
                     and path.suffix in {".o", ".a", ".jar", ".class", ".h", ".hpp", ".aidl"}):
-                yield path.relative_to("out")
+                try:
+                    elapsed = max(0, int(fields[1]) - int(fields[0]))
+                except ValueError:
+                    continue
+                durations[path.relative_to("out")] = elapsed
+    yield from sorted(durations, key=lambda path: (-durations[path], str(path)))
 
 
 def save(src, dest, env, budget=BUDGET):
@@ -110,6 +149,10 @@ if __name__ == "__main__":
     if sys.argv[1] == "unpack":
         unpack(sys.stdin.buffer, Path("/aosp/checkpoint"))
     elif sys.argv[1] == "early":
-        save(src, Path(sys.argv[2]), os.environ, 2 * 1024**3)
+        save(src, Path(sys.argv[2]), os.environ, budget_for(src, EARLY_BUDGET))
+    elif sys.argv[1] == "save":
+        save(src, Path("/aosp/checkpoint"), os.environ, budget_for(src, BUDGET, final=True))
+    elif sys.argv[1] == "restore":
+        restore(src, Path("/aosp/checkpoint"), os.environ)
     else:
-        {"save": save, "restore": restore}[sys.argv[1]](src, Path("/aosp/checkpoint"), os.environ)
+        raise ValueError("Unknown checkpoint command")

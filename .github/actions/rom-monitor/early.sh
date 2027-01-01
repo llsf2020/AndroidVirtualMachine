@@ -5,7 +5,8 @@ node=$1
 dir=$2
 uploader=$3
 milestone=$4
-[[ "$milestone" == 35 || "$milestone" == 80 ]]
+slot=$5
+[[ "$milestone" =~ ^[1-9]0$ && "$slot" =~ ^[12]$ ]]
 container="rom-build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 [[ $(cat "$dir/container") == "$container" ]]
 export REVISION_HASH
@@ -23,9 +24,11 @@ trap 'rm -rf -- "$work"' EXIT
 )
 mkdir "$work/upload"
 timeout -k 5 240 nice -n 15 tar --hard-dereference -C "$work/frozen" -I 'zstd -1 -T1' -cf "$work/upload/early.tar.zst" .
-name="early-$ROM_PARTITION-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$milestone"
+# The uploader replaces only this run/attempt/partition's older slot.
+# The monitor changes slots only after upload succeeds.
+name="early-$ROM_PARTITION-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-slot-$slot"
 timeout -k 5 450 env INPUT_NAME="$name" INPUT_PATH="$work/upload" \
-  INPUT_ARCHIVE=true INPUT_OVERWRITE=false INPUT_INCLUDE-HIDDEN-FILES=false \
+  INPUT_ARCHIVE=true INPUT_OVERWRITE=true INPUT_INCLUDE-HIDDEN-FILES=false \
   INPUT_IF-NO-FILES-FOUND=error INPUT_RETENTION-DAYS=2 INPUT_COMPRESSION-LEVEL=0 \
   "$node" "$uploader" >/dev/null 2>&1
-echo "Uploaded $name"
+echo "Uploaded $name at $milestone%"

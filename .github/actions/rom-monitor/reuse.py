@@ -30,15 +30,24 @@ def trusted(run, repo):
 
 
 # A monitor-only revision must not invalidate a verified build checkpoint.
-# Every non-monitor path is forbidden, and the workflow itself may differ only
-# by the exact checkpoint SHA plumbing below. Build commands remain identical.
+# Every non-monitor path is forbidden except the exact reviewed checkpoint
+# storage revision and workflow substitutions below. ROM build commands and
+# all source identities remain unchanged.
 MONITOR_ONLY = frozenset(
     ".github/actions/rom-monitor/" + name for name in (
         "monitor.sh", "early.sh", "diagnose.py", "reuse.py", "test_reuse.py",
-        "test.sh", "host-health.sh",
+        "test.sh", "host-health.sh", "rolling.sh",
     )
 )
 WORKFLOW = ".github/workflows/rom-spike.yml"
+CHECKPOINT_STORAGE = ".github/actions/rom-monitor/checkpoint.py"
+# Exact Git blobs for the reviewed storage-only upgrade; never permit arbitrary
+# changes to the restore implementation or to the build input.
+CHECKPOINT_STORAGE_UPGRADE = (
+    "a4e85c83880970951eac17f60df5e04090e6e0e0",
+    "aa558d02856f0e46825172b5fdcff88ccd16a29a",
+)
+WORKFLOW_CACHE_LIMIT = ("ccache -M 1500M && ccache -z", "ccache -M 3000M && ccache -z")
 WORKFLOW_SHA_PLUMBING = (
     ('      revisions: ${{ steps.clock.outputs.revisions }}', '      revisions: ${{ steps.clock.outputs.revisions }}\n      checkpoint_sha: ${{ steps.clock.outputs.checkpoint_sha }}'),
     ('key: ninja-v1-${{ github.sha }}-${{ matrix.partition }}-${{ inputs.resume_run }}-latest', 'key: ninja-v1-${{ needs.prepare.outputs.checkpoint_sha }}-${{ matrix.partition }}-${{ inputs.resume_run }}-latest'),
@@ -51,15 +60,23 @@ def checkpoint_compatible(old, current):
     if old == current:
         return True
     changed = set(output("git", "diff", "--name-only", old, current, "--").splitlines())
-    if changed - (MONITOR_ONLY | {WORKFLOW}):
+    if changed - (MONITOR_ONLY | {WORKFLOW, CHECKPOINT_STORAGE}):
         return False
+    if CHECKPOINT_STORAGE in changed:
+        blobs = tuple(output("git", "rev-parse", commit + ":" + CHECKPOINT_STORAGE)
+                      for commit in (old, current))
+        if blobs != CHECKPOINT_STORAGE_UPGRADE:
+            return False
     if WORKFLOW in changed:
         before = output("git", "show", old + ":" + WORKFLOW)
         after = output("git", "show", current + ":" + WORKFLOW)
-        for original, replacement in WORKFLOW_SHA_PLUMBING:
-            if before.count(original) != 1:
-                return False
-            before = before.replace(original, replacement)
+        for original, replacement in (*WORKFLOW_SHA_PLUMBING, WORKFLOW_CACHE_LIMIT):
+            # A source run may already have the reviewed SHA plumbing. Apply
+            # only exact forward substitutions, never arbitrary normalization.
+            if before.count(replacement) == 1:
+                continue
+            if before.count(original) == 1 and after.count(replacement) == 1:
+                before = before.replace(original, replacement, 1)
         if before != after:
             return False
     return True

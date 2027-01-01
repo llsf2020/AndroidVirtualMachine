@@ -2,6 +2,34 @@
 set -euo pipefail
 cd "$(dirname "$0")"
 python3 -B test_reuse.py
+# Rolling checkpoints: only successful uploads rotate slots, and the
+# most recent verified slot survives failed replacement attempts.
+(
+  . ./rolling.sh
+  rolling_init
+  rolling_candidate 9 4096 0; [[ $milestone == 0 && $rolling_slot == 1 ]]
+  rolling_candidate 10 1023 0; [[ $milestone == 0 ]]
+  rolling_candidate 10 1024 0; [[ $milestone == 10 && $rolling_slot == 1 ]]
+  rolling_finish 0 1; [[ $rolling_saved == 10 && $rolling_slot == 2 ]]
+  rolling_candidate 19 4096 2; [[ $milestone == 0 ]]
+  rolling_candidate 20 4096 3; [[ $milestone == 20 && $rolling_slot == 2 ]]
+  rolling_finish 0 4; [[ $rolling_saved == 20 && $rolling_slot == 1 ]]
+  rolling_candidate 30 4096 5; [[ $milestone == 30 && $rolling_slot == 1 ]]
+  rolling_finish 124 6; [[ $rolling_saved == 20 && $rolling_slot == 1 ]]
+  rolling_candidate 40 4096 125; [[ $milestone == 0 ]]
+  rolling_candidate 40 4096 126; [[ $milestone == 40 && $rolling_slot == 1 ]]
+  rolling_finish 0 127; [[ $rolling_saved == 40 && $rolling_slot == 2 ]]
+  for expected in 50 60 70 80 90; do
+    rolling_candidate "$expected" 4096 200
+    [[ $milestone == "$expected" ]]
+    slot=$rolling_slot
+    rolling_finish 0 201
+    [[ $rolling_saved == "$expected" && $rolling_slot == "$((3-slot))" ]]
+  done
+  rolling_candidate 100 4096 202; [[ $milestone == 0 ]]
+  rolling_candidate invalid 4096 202; [[ $milestone == 0 ]]
+  rolling_candidate 15 invalid 202; [[ $milestone == 0 ]]
+)
 python3 -B - <<'PY'
 from diagnose import classify
 from tune import CONTEXT, DECL, JAVA_POOL, POOL, JVM_RULES, limit_jvm

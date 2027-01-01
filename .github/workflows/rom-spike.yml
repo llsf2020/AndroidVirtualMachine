@@ -379,7 +379,7 @@ jobs:
             -e ROM_PARTITION -e BUILD_NUMBER -e BUILD_DATETIME \
             -u "$(id -u):$(id -g)" -e HOME=/tmp -e USER=ci -e LUNCH_TARGET -e BUILD_JOBS \
             -v /aosp:/aosp -w "$SRC" aosp-builder \
-            bash -c 'ccache -M 1500M && ccache -z && source build/envsetup.sh && lunch "$LUNCH_TARGET" && m -j"$BUILD_JOBS" "${ROM_PARTITION}image"' \
+            bash -c 'ccache -M 3000M && ccache -z && source build/envsetup.sh && lunch "$LUNCH_TARGET" && m -j"$BUILD_JOBS" "${ROM_PARTITION}image"' \
             >> /aosp/build.log 2>&1 || rc=$?
           docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' \
             "$container" | tee -a /aosp/build.log || true

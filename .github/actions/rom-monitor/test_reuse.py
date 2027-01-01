@@ -96,6 +96,57 @@ class TestReuse(unittest.TestCase):
             self.assertTrue(reuse.checkpoint_compatible("same", "same"))
             call.assert_not_called()
 
+    def test_storage_upgrade_compatibility(self):
+        old_cache, new_cache = reuse.WORKFLOW_CACHE_LIMIT
+        changed = "\n".join((reuse.CHECKPOINT_STORAGE, reuse.WORKFLOW))
+        old_blob, new_blob = reuse.CHECKPOINT_STORAGE_UPGRADE
+        # Already-updated SHA plumbing must not be applied twice.
+        stable = "\n".join(b for _, b in reuse.WORKFLOW_SHA_PLUMBING) + "\n"
+        for old, new, expected in (
+                (stable + old_cache, stable + new_cache, True),
+                (stable + old_cache, stable + new_cache + "\nchange source", False),
+                (stable + old_cache, stable + "ccache -M 9000M && ccache -z", False)):
+            with patch("reuse.output", side_effect=[changed, old_blob, new_blob, old, new]):
+                self.assertEqual(reuse.checkpoint_compatible("old", "new"), expected)
+        with patch("reuse.output", side_effect=[changed, old_blob, "unexpected"]):
+            self.assertFalse(reuse.checkpoint_compatible("old", "new"))
+
+    def test_checkpoint_prioritizes_expensive_outputs(self):
+        env = dict.fromkeys(checkpoint.IDENTITY, "same")
+        env.update(BUILD_NUMBER="70", BUILD_DATETIME="123")
+        src = self.base / "src"
+        obj = src / "out/soong/.intermediates/module"
+        obj.mkdir(parents=True)
+        for name in ("cheap.o", "expensive.o", "middle.o"):
+            (obj / name).write_bytes(b"x" * 16)
+        log = src / "out/.ninja_log"
+        log.write_text("".join(
+            f"0\t{duration}\t3\tout/soong/.intermediates/module/{name}\t4\n"
+            for name, duration in (("cheap.o", 2), ("middle.o", 20),
+                                   ("expensive.o", 100), ("middle.o", 10))))
+        self.assertEqual([p.name for p in checkpoint.completed(src / "out")],
+                         ["expensive.o", "middle.o", "cheap.o"])
+        dest = self.base / "saved"
+        checkpoint.save(src, dest, env, log.stat().st_size + 32)
+        stored = dest / obj.relative_to(src)
+        # The two most costly completed results survive a constrained budget.
+        self.assertEqual(sorted(p.name for p in stored.iterdir()), ["expensive.o", "middle.o"])
+
+    def test_disk_and_free_cache_pair_budget(self):
+        g = checkpoint.GIB
+        self.assertEqual(checkpoint.BUDGET, 8*g)
+        self.assertEqual(checkpoint.EARLY_BUDGET, 4*g)
+        self.assertEqual(checkpoint.disk_budget(8*g, 60*g), 8*g)
+        self.assertEqual(checkpoint.disk_budget(8*g, 20*g), 4*g)
+        self.assertEqual(checkpoint.disk_budget(8*g, 12*g), 0)
+        self.assertEqual(checkpoint.pair_budget(8*g, 1*g), 8*g)
+        self.assertEqual(checkpoint.pair_budget(8*g, 3*g), 6*g)
+        self.assertEqual(checkpoint.pair_budget(8*g, 10*g), 0)
+        with patch("checkpoint.shutil.disk_usage") as usage:
+            usage.return_value.free = 12*g
+            with self.assertRaisesRegex(ValueError, "Insufficient free disk"):
+                checkpoint.budget_for(self.base, 8*g)
+
     def test_resume_uses_verified_source_sha(self):
         env = dict(self.env, GITHUB_SHA="new", RESUME_RUN="70",
                    OFFLINE_VENDOR_SOURCE="70 123 avm_arm64 " + "a" * 64)

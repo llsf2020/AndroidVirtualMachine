@@ -11,6 +11,8 @@ mkdir -p "$dir/snapshot"
 sample=0
 host_oom_baseline=$(awk '/^oom_kill / {print $2}' /proc/vmstat)
 . "$(dirname "$0")/host-health.sh"
+. "$(dirname "$0")/rolling.sh"
+rolling_init
 while [[ ! -e "$dir/stop" ]]; do
   started=$SECONDS
   interval=15
@@ -54,26 +56,27 @@ while [[ ! -e "$dir/stop" ]]; do
     ps -eo pid,comm,rss,pcpu --sort=-rss | head -9
   } >> "$dir/resources.log" 2>&1
 
-  # Save at two milestones, not only after 80%; a sudden runner loss can
-  # otherwise discard several hours. Ignore the short Soong bootstrap graph.
-  # Never overlap checkpoint compression/upload or pause a memory-starved host.
-  if [[ -f "$dir/revision" && -s "$src/src/out/.ninja_log" ]] &&
-     ! kill -0 "${early_pid:-invalid}" 2>/dev/null; then
+  # Track only verified uploads. Reuse the older of two named slots; a
+  # failed replacement must not overwrite the newest successful checkpoint.
+  if [[ -n "${early_pid:-}" ]] && ! kill -0 "$early_pid" 2>/dev/null; then
+    wait "$early_pid"
+    rolling_finish "$?" "$SECONDS"
+    unset early_pid
+  fi
+  # Ignore the short Soong bootstrap graph. Never overlap checkpoint jobs or
+  # pause a memory-starved host.
+  if [[ -f "$dir/revision" && -s "$src/src/out/.ninja_log" && -z "${early_pid:-}" ]]; then
     progress=$(tail -c 65536 "$src/build.log" 2>/dev/null |
       grep -aoE '\[ *[0-9]+% [0-9]+/[0-9]{5,}\]' | tail -1 |
       sed -E 's/^\[ *([0-9]+)%.*/\1/')
     available=$(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo)
-    milestone=0
-    if [[ "$progress" =~ ^[0-9]+$ ]] && (( available >= 1024 )); then
-      if (( progress >= 80 )) && [[ ! -e "$dir/early-started-80" ]]; then milestone=80
-      elif (( progress >= 35 && progress < 80 )) && [[ ! -e "$dir/early-started-35" ]]; then milestone=35
-      fi
-    fi
+    rolling_candidate "$progress" "$available" "$SECONDS"
     if (( milestone )); then
-      touch "$dir/early-started-$milestone"
       (
-        bash early.sh "$node" "$dir" "$uploader" "$milestone"
-        echo "early checkpoint milestone=$milestone exit=$?"
+        bash early.sh "$node" "$dir" "$uploader" "$milestone" "$rolling_slot"
+        rc=$?
+        echo "early checkpoint milestone=$milestone slot=$rolling_slot exit=$rc"
+        exit "$rc"
       ) &
       early_pid=$!
     fi
