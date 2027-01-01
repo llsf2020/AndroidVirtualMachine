@@ -29,6 +29,42 @@ def trusted(run, repo):
     return sha
 
 
+# A monitor-only revision must not invalidate a verified build checkpoint.
+# Every non-monitor path is forbidden, and the workflow itself may differ only
+# by the exact checkpoint SHA plumbing below. Build commands remain identical.
+MONITOR_ONLY = frozenset(
+    ".github/actions/rom-monitor/" + name for name in (
+        "monitor.sh", "early.sh", "diagnose.py", "reuse.py", "test_reuse.py",
+        "test.sh", "host-health.sh",
+    )
+)
+WORKFLOW = ".github/workflows/rom-spike.yml"
+WORKFLOW_SHA_PLUMBING = (
+    ('      revisions: ${{ steps.clock.outputs.revisions }}', '      revisions: ${{ steps.clock.outputs.revisions }}\n      checkpoint_sha: ${{ steps.clock.outputs.checkpoint_sha }}'),
+    ('key: ninja-v1-${{ github.sha }}-${{ matrix.partition }}-${{ inputs.resume_run }}-latest', 'key: ninja-v1-${{ needs.prepare.outputs.checkpoint_sha }}-${{ matrix.partition }}-${{ inputs.resume_run }}-latest'),
+    ('ninja-v1-${{ github.sha }}-${{ matrix.partition }}-${{ inputs.resume_run }}-\n', 'ninja-v1-${{ needs.prepare.outputs.checkpoint_sha }}-${{ matrix.partition }}-${{ inputs.resume_run }}-\n'),
+    ('run: python3 .github/actions/rom-monitor/checkpoint.py restore', 'run: GITHUB_SHA="${{ needs.prepare.outputs.checkpoint_sha }}" python3 .github/actions/rom-monitor/checkpoint.py restore'),
+)
+
+
+def checkpoint_compatible(old, current):
+    if old == current:
+        return True
+    changed = set(output("git", "diff", "--name-only", old, current, "--").splitlines())
+    if changed - (MONITOR_ONLY | {WORKFLOW}):
+        return False
+    if WORKFLOW in changed:
+        before = output("git", "show", old + ":" + WORKFLOW)
+        after = output("git", "show", current + ":" + WORKFLOW)
+        for original, replacement in WORKFLOW_SHA_PLUMBING:
+            if before.count(original) != 1:
+                return False
+            before = before.replace(original, replacement)
+        if before != after:
+            return False
+    return True
+
+
 def metadata(folder, part, product):
     source = (folder / f"{part}.source").read_text()
     match = re.fullmatch(r"([1-9]\d*) ([1-9]\d*) " + re.escape(product) + r"\n[a-f0-9]{64}  -\n", source)
@@ -81,9 +117,13 @@ def plan(env):
             subprocess.run(["gh", "run", "download", run, "-n", f"partition-{part}-{run}",
                             "-D", tmp], check=True)
             identities.add(metadata(Path(tmp), part, product))
+    checkpoint_sha = env.get("GITHUB_SHA", "")
     if resume:
-        if not build or not missing or trusted(resume, env["GITHUB_REPOSITORY"]) != env["GITHUB_SHA"]:
-            raise ValueError("Checkpoint requires the same workflow commit and an unfinished partition")
+        if not build or not missing:
+            raise ValueError("Checkpoint requires an unfinished partition")
+        checkpoint_sha = trusted(resume, env["GITHUB_REPOSITORY"])
+        if not checkpoint_compatible(checkpoint_sha, env["GITHUB_SHA"]):
+            raise ValueError("Checkpoint requires an identical build workflow and inputs")
     if len(identities) > 1:
         raise ValueError("Images were built with different build identities or sources")
     source = next(iter(identities), "")
@@ -99,7 +139,8 @@ def plan(env):
                 raise ValueError("Reused partition does not match the checkpoint")
             number, epoch = original
     return dict(number=number, epoch=epoch, revisions=source.split()[3] if source else "",
-                partitions=json.dumps(missing or ["skip"]) if build else '["sync"]')
+                partitions=json.dumps(missing or ["skip"]) if build else '["sync"]',
+                checkpoint_sha=checkpoint_sha)
 
 
 if __name__ == "__main__":

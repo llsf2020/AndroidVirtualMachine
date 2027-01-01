@@ -33,6 +33,10 @@ assert classify("Build time budget reached", "", "") == ["build time budget exha
 assert classify("No space left on device", "", "") == ["disk space exhausted"]
 assert classify("FAILED: lib", "", "") == ["build error (see build.log)"]
 assert classify("", "", "snapshot exit=124") == ["snapshot upload failed at least once"]
+assert classify("", "oom_kill 1\noom_kill 2\n", "") == ["host kernel OOM counter increased (scope not established)"]
+assert classify("", "oom_kill 1\noom_kill 1\n", "") == []
+assert classify("", "host_oom_since_monitor_start=2\n", "") == ["host kernel OOM counter increased (scope not established)"]
+assert classify("", "GitHub public API reachability: http=000 total=5s exit=28\n", "") == ["GitHub public API reachability probe failed at least once"]
 PY
 temp=$(mktemp -d)
 trap 'rm -rf "$temp"' EXIT
@@ -110,14 +114,23 @@ GUARD
   mkdir "$temp/logs"
   echo '[ 25% 1/4] testing' > "$temp/build.log"
   echo 2000000000 > "$temp/logs/deadline"
+  mkdir "$temp/fake-bin"
+  cat > "$temp/fake-bin/curl" <<'SH'
+#!/bin/bash
+printf 'http=200 dns=0.01s tls=0.02s total=0.03s '
+SH
+  chmod +x "$temp/fake-bin/curl"
   cat > "$temp/upload" <<'SH'
 set -eu
 grep -Fq '[ 25% 1/4]' "$INPUT_PATH/resources.log"
 grep -q budget_seconds "$INPUT_PATH/resources.log"
+grep -q "host memory (KiB)" "$INPUT_PATH/resources.log"
+grep -q "runner processes" "$INPUT_PATH/resources.log"
+grep -q "GitHub public API reachability: http=200" "$INPUT_PATH/resources.log"
 echo "$INPUT_NAME" >> "$ROM_LOG_DIR/uploads"
 if [[ $INPUT_NAME == *-4 ]]; then touch "$ROM_LOG_DIR/logs/stop"; fi
 SH
-  ROM_LOG_DIR="$temp" GITHUB_RUN_ID=123 GITHUB_RUN_ATTEMPT=1 SAMPLE_SECONDS=0.25 \
+  PATH="$temp/fake-bin:$PATH" ROM_LOG_DIR="$temp" GITHUB_RUN_ID=123 GITHUB_RUN_ATTEMPT=1 SAMPLE_SECONDS=0.25 \
     timeout 12 bash monitor.sh bash "$temp/logs" "$temp/upload" > "$temp/logs/monitor.log"
   grep -qx rom-progress-system-123-1-4 "$temp/uploads"
 fi

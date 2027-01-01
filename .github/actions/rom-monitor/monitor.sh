@@ -9,6 +9,8 @@ unset GITHUB_OUTPUT GITHUB_STEP_SUMMARY
 src=${ROM_LOG_DIR:-/aosp}
 mkdir -p "$dir/snapshot"
 sample=0
+host_oom_baseline=$(awk '/^oom_kill / {print $2}' /proc/vmstat)
+. "$(dirname "$0")/host-health.sh"
 while [[ ! -e "$dir/stop" ]]; do
   started=$SECONDS
   interval=15
@@ -26,6 +28,11 @@ while [[ ! -e "$dir/stop" ]]; do
     free -m
     df -h / /mnt "$src"
     grep '^oom_kill ' /proc/vmstat
+    now_oom=$(awk '/^oom_kill / {print $2}' /proc/vmstat)
+    if [[ "$host_oom_baseline" =~ ^[0-9]+$ && "$now_oom" =~ ^[0-9]+$ ]]; then
+      echo "host_oom_since_monitor_start=$((now_oom - host_oom_baseline))"
+    fi
+    if (( sample % cadence == 0 )); then host_health probe; else host_health; fi
     for resource in cpu memory io; do
       echo "$resource pressure"
       cat "/proc/pressure/$resource"
@@ -47,13 +54,29 @@ while [[ ! -e "$dir/stop" ]]; do
     ps -eo pid,comm,rss,pcpu --sort=-rss | head -9
   } >> "$dir/resources.log" 2>&1
 
-  if [[ -f "$dir/revision" && ! -e "$dir/early-started" && -s "$src/src/out/.ninja_log" ]] &&
-     tail -c 65536 "$src/build.log" | grep -aEq '\[ *[89][0-9]% [0-9]+/[0-9]{5,}\]'; then
-    touch "$dir/early-started"
-    (
-      bash early.sh "$node" "$dir" "$uploader"
-      echo "early checkpoint exit=$?"
-    ) &
+  # Save at two milestones, not only after 80%; a sudden runner loss can
+  # otherwise discard several hours. Ignore the short Soong bootstrap graph.
+  # Never overlap checkpoint compression/upload or pause a memory-starved host.
+  if [[ -f "$dir/revision" && -s "$src/src/out/.ninja_log" ]] &&
+     ! kill -0 "${early_pid:-invalid}" 2>/dev/null; then
+    progress=$(tail -c 65536 "$src/build.log" 2>/dev/null |
+      grep -aoE '\[ *[0-9]+% [0-9]+/[0-9]{5,}\]' | tail -1 |
+      sed -E 's/^\[ *([0-9]+)%.*/\1/')
+    available=$(awk '/^MemAvailable:/ {print int($2/1024)}' /proc/meminfo)
+    milestone=0
+    if [[ "$progress" =~ ^[0-9]+$ ]] && (( available >= 1024 )); then
+      if (( progress >= 80 )) && [[ ! -e "$dir/early-started-80" ]]; then milestone=80
+      elif (( progress >= 35 && progress < 80 )) && [[ ! -e "$dir/early-started-35" ]]; then milestone=35
+      fi
+    fi
+    if (( milestone )); then
+      touch "$dir/early-started-$milestone"
+      (
+        bash early.sh "$node" "$dir" "$uploader" "$milestone"
+        echo "early checkpoint milestone=$milestone exit=$?"
+      ) &
+      early_pid=$!
+    fi
   fi
 
   # Keep each upload bounded even late in the build. Retain the full local log.

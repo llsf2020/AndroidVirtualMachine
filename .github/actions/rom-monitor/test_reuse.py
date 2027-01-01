@@ -75,6 +75,44 @@ class TestReuse(unittest.TestCase):
                 with self.assertRaises(ValueError):
                     reuse.plan(dict(x86, OFFLINE_VENDOR_SOURCE=invalid))
 
+    def test_monitor_only_compatibility(self):
+        # Exact workflow transformation is permitted; neither a build command
+        # nor any other source path may change under a reused checkpoint.
+        old_workflow = "\n".join(a for a, _ in reuse.WORKFLOW_SHA_PLUMBING)
+        new_workflow = old_workflow
+        for a, b in reuse.WORKFLOW_SHA_PLUMBING:
+            self.assertEqual(new_workflow.count(a), 1)
+            new_workflow = new_workflow.replace(a, b)
+        changed = "\n".join([reuse.WORKFLOW, ".github/actions/rom-monitor/host-health.sh"])
+        with patch("reuse.output", side_effect=[changed, old_workflow, new_workflow]):
+            self.assertTrue(reuse.checkpoint_compatible("old", "new"))
+        with patch("reuse.output", side_effect=[changed, old_workflow, new_workflow + "\nchanged build command"]):
+            self.assertFalse(reuse.checkpoint_compatible("old", "new"))
+        with patch("reuse.output", return_value="rom/device/changed.c"):
+            self.assertFalse(reuse.checkpoint_compatible("old", "new"))
+        with patch("reuse.output", return_value=".github/actions/rom-monitor/tune.py"):
+            self.assertFalse(reuse.checkpoint_compatible("old", "new"))
+        with patch("reuse.output") as call:
+            self.assertTrue(reuse.checkpoint_compatible("same", "same"))
+            call.assert_not_called()
+
+    def test_resume_uses_verified_source_sha(self):
+        env = dict(self.env, GITHUB_SHA="new", RESUME_RUN="70",
+                   OFFLINE_VENDOR_SOURCE="70 123 avm_arm64 " + "a" * 64)
+        def identity_download(args, **kwargs):
+            (Path(args[-1]) / "identity").write_text("70 123\n")
+        with patch("reuse.trusted", return_value="old"), \
+             patch("reuse.checkpoint_compatible", return_value=True) as compat, \
+             patch("reuse.subprocess.run", side_effect=identity_download):
+            result = reuse.plan(env)
+            self.assertEqual(result["checkpoint_sha"], "old")
+            self.assertEqual(result["partitions"], '["system"]')
+            compat.assert_called_once_with("old", "new")
+        with patch("reuse.trusted", return_value="old"), \
+             patch("reuse.checkpoint_compatible", return_value=False):
+            with self.assertRaisesRegex(ValueError, "identical build workflow"):
+                reuse.plan(env)
+
     def test_wrong_partition(self):
         self.fake_download(["-n", "partition-system-70", str(self.base)])
         with self.assertRaises(ValueError):

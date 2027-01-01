@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
-# Run once from the monitor, which has the Actions runtime used by the pinned uploader.
+# Run at bounded milestones from the monitor with the Actions runtime.
 set -euo pipefail
 node=$1
 dir=$2
 uploader=$3
+milestone=$4
+[[ "$milestone" == 35 || "$milestone" == 80 ]]
 container="rom-build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
 [[ $(cat "$dir/container") == "$container" ]]
 export REVISION_HASH
@@ -20,8 +22,8 @@ trap 'rm -rf -- "$work"' EXIT
   timeout 60 cp -a --reflink=always "$work/stage" "$work/frozen"
 )
 mkdir "$work/upload"
-nice -n 15 tar -C "$work/frozen" -I 'zstd -1 -T1' -cf "$work/upload/early.tar.zst" .
-name="early-$ROM_PARTITION-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
+timeout -k 5 240 nice -n 15 tar --hard-dereference -C "$work/frozen" -I 'zstd -1 -T1' -cf "$work/upload/early.tar.zst" .
+name="early-$ROM_PARTITION-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$milestone"
 timeout -k 5 450 env INPUT_NAME="$name" INPUT_PATH="$work/upload" \
   INPUT_ARCHIVE=true INPUT_OVERWRITE=false INPUT_INCLUDE-HIDDEN-FILES=false \
   INPUT_IF-NO-FILES-FOUND=error INPUT_RETENTION-DAYS=2 INPUT_COMPRESSION-LEVEL=0 \
