@@ -43,9 +43,9 @@ bool extract_rootfs(const Layout& l, std::string* error);
 // clears the previous boot's runtime state.
 bool prepare_rootfs(const Layout& l, const PrepOptions& o, std::string* error);
 
-// `ro.<partition>.product.cpu.abilist*` set to 64-bit only and
-// `ro.zygote=zygote64`; other lines unchanged.
-std::string props_64bit_only(const std::string& build_prop);
+// Keep the ROM's declared 64-bit ABIs (including native-bridge ABIs),
+// remove 32-bit ABIs and select zygote64; unrelated lines unchanged.
+std::string props_64bit_only(const std::string& build_prop, const std::string& native_abi = "");
 
 // `export NAME VALUE` lines of an init.environ.rc
 std::vector<std::pair<std::string, std::string>> parse_environ_rc(const std::string& text);

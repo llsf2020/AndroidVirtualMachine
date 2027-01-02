@@ -344,11 +344,20 @@ static long handle_openat(const tawcroot_syscall_args *args, ucontext_t *uc)
 	 * "self/maps", ...) or openat(proc_dir_fd, "sys/kernel/overflowuid",
 	 * ...). One extra readlinkat per non-AT_FDCWD relative O_RDONLY-ish
 	 * open; only fires when the absolute classify didn't match. */
-	if ((flags & O_ACCMODE) == O_RDONLY &&
-	    (flags & O_DIRECTORY) == 0 &&
-	    (flags & O_PATH) == 0) {
+	int shadow_read = (flags & O_ACCMODE) == O_RDONLY &&
+			  (flags & (O_DIRECTORY | O_PATH)) == 0;
+	/* Unlike the historical proc shadows, kptr_restrict is an immutable
+	 * virtual init policy. Classify even non-read opens, and never forward
+	 * those requests to the corresponding host sysctl. */
+	if (shadow_read || (tawcroot_namespace.session & TAWC_NS_INIT_SESSION)) {
 		int kind = proc_shadow_classify_at(scratch, dirfd, path);
-		if (kind != TAWCROOT_PROC_SHADOW_NONE) {
+		if (kind == TAWCROOT_PROC_SHADOW_KPTR_RESTRICT) {
+			if (flags & O_DIRECTORY) return TAWC_ENOTDIR;
+			if (flags & O_PATH) return TAWC_EOPNOTSUPP;
+			if (!shadow_read || (flags & (O_CREAT | O_TRUNC | O_APPEND | O_EXCL)))
+				return TAWC_EACCES;
+		}
+		if (shadow_read && kind != TAWCROOT_PROC_SHADOW_NONE) {
 			long shadow = tawcroot_proc_shadow_open(kind);
 			/* The shadow memfds are created MFD_CLOEXEC.
 			 * If the guest didn't ask for O_CLOEXEC, clear

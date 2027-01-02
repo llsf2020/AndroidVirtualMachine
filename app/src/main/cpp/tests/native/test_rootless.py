@@ -66,6 +66,31 @@ if [ $init = 1 ]; then
   # A daemon that outlives its parent, like the zygotes
   (sh -c 'echo $$ > "$1/../orphan.pid"; exec sleep 1000' sh "$run" &)
   if [ -e "$run/../init-crash" ]; then sleep 0.3; exit 3; fi
+  if [ -e "$run/../init-zombies" ]; then
+    # Bounded synthetic process tree, not a real guest; children are
+    # intentionally unreaped to exercise the keeper's startup protection.
+    exec python3 -c '
+import os, time
+with open("zombie-pids", "w") as f:
+    for _ in range(36):
+        pid = os.fork()
+        if pid == 0:
+            os._exit(0)
+        f.write(str(pid) + "\n")
+    f.flush()
+time.sleep(60)
+'
+  fi
+  if [ -e "$run/../init-fatal-loop" ]; then
+    for i in 1 2; do
+      printf '<3>init: InitFatalReboot: signal 6\0<3>init: reboot call returned: Function not implemented\0' >> dev/kmsg
+    done
+    exec sleep 60
+  fi
+  if [ -e "$run/../init-warning" ]; then
+    printf '<3>init: Unable to write oom score\0<3>init: InitFatalReboot: signal 6\0<3>init: reboot call returned: Function not implemented\0' >> dev/kmsg
+    sleep 1.5
+  fi
   sleep 0.5
   echo 1 > "$run/boot_completed"
   exec sleep 1000
@@ -133,17 +158,32 @@ def make_image(src, img, size_mb):
                    stdout=subprocess.DEVNULL)
 
 
-def build_images(top, inst, audio_hal_class=1):
+def build_images(top, inst, audio_hal_class=1, x86=False):
     sysd = os.path.join(top, "sys")
     shutil.rmtree(sysd, ignore_errors=True)
     for d in ("system/bin", "system/etc/init/hw", "system/apex/com.android.art/bin", "system/product/etc", "apex", "dev",
               "vendor", "proc", "sys", "data"):
         os.makedirs(os.path.join(sysd, d), exist_ok=True)
     write_exec(os.path.join(sysd, "system/bin/init"), "#!/bin/sh\n")
-    open(os.path.join(sysd, "system/build.prop"), "w").write(
+    props = (
         "ro.system.product.cpu.abilist=arm64-v8a,armeabi-v7a,armeabi\n"
         "ro.system.product.cpu.abilist32=armeabi-v7a,armeabi\n"
         "ro.zygote=zygote64_32\nro.build.id=TEST\n")
+    if x86:
+        # Minimal native ELF header; fake tawcroot never executes it.
+        with open(os.path.join(sysd, "system/bin/init"), "wb") as f:
+            f.write(b"\x7fELF\x02\x01" + b"\0" * 12 + struct.pack("<H", 62))
+        props = (
+            "ro.system.product.cpu.abilist=x86_64,x86,arm64-v8a,armeabi-v7a\n"
+            "ro.system.product.cpu.abilist32=x86,armeabi-v7a\n"
+            "ro.system.product.cpu.abilist64=x86_64,arm64-v8a\n"
+            "ro.product.cpu.abilist=x86_64,x86,arm64-v8a\n"
+            "ro.product.cpu.abilist32=x86\n"
+            "ro.product.cpu.abilist64=x86_64,arm64-v8a\n"
+            "ro.system_ext.product.cpu.abilist=x86_64,x86\n"
+            "ro.system_ext.product.cpu.abilist32=x86\n"
+            "ro.zygote=zygote64_32\nro.build.id=TEST\n")
+    open(os.path.join(sysd, "system/build.prop"), "w").write(props)
     open(os.path.join(sysd, "system/etc/init/hw/init.zygote64_32.rc"), "w").write(
         "service zygote /system/bin/app_process64\n    class main\n\nservice zygote_secondary /system/bin/app_process32\n    class main\n")
     open(os.path.join(sysd, "init.environ.rc"), "w").write(
@@ -172,7 +212,9 @@ def build_images(top, inst, audio_hal_class=1):
     open(os.path.join(vend, "etc/vintf/manifest.xml"), "w").write(
         "<manifest>\n" + hal("android.hardware.media.omx") + hal("android.hardware.light") + "</manifest>\n")
     open(os.path.join(vend, "etc/vintf/manifest/omx.xml"), "w").write("<manifest>\n" + hal("android.hardware.media.omx") + "</manifest>\n")
-    open(os.path.join(vend, "build.prop"), "w").write("ro.vendor.product.cpu.abilist=arm64-v8a,armeabi-v7a\nro.vendor.x=1\n")
+    open(os.path.join(vend, "build.prop"), "w").write(
+        "ro.vendor.product.cpu.abilist=x86_64,x86\nro.vendor.x=1\n" if x86 else
+        "ro.vendor.product.cpu.abilist=arm64-v8a,armeabi-v7a\nro.vendor.x=1\n")
     os.makedirs(os.path.join(vend, "lib64/hw"))
     open(os.path.join(vend, "lib64/hw/gralloc.default.so"), "w").write("default gralloc\n")
     make_image(sysd, os.path.join(inst, "system.img"), 16)
@@ -510,6 +552,30 @@ def main():
     check(read(os.path.join(R, "system/etc/init/vold.rc")).count("libvine_vold_shim") == 1, "vold.rc patched once")
     os.unlink(os.path.join(W, "init-crash"))
 
+    print("[startup protection]")
+    for mode, reason in (("init-fatal-loop", "fatal reboot loop"), ("init-zombies", "unreaped children")):
+        control = os.path.join(W, mode)
+        open(control, "w").close()
+        ok, text = h.call("start", name, inst)
+        check(ok, "start guarded failure: " + text)
+        ev = h.wait_state(name, "error", timeout=10)
+        check(ev is not None and "Android boot protection:" in ev[3] and reason in ev[3], f"{mode}: {ev}")
+        # Even if a guard regression times out, never leave the test tree.
+        h.call("stop", name)
+        check(wait_for(lambda: not alive(int(read(os.path.join(W, "orphan.pid")).strip()))),
+              "guard stops the guest's orphan")
+        if mode == "init-zombies":
+            pids = [int(p) for p in read(os.path.join(R, "zombie-pids")).split()]
+            check(len(pids) == 36 and wait_for(lambda: all(not os.path.exists(f"/proc/{p}") for p in pids)),
+                  "all bounded synthetic children reaped")
+        os.unlink(control)
+    control = os.path.join(W, "init-warning")
+    open(control, "w").close()
+    ok, text = h.call("start", name, inst)
+    check(ok and h.wait_state(name, "running") is not None, "isolated warning does not abort the boot")
+    check(h.call("stop", name)[0], "stop warning test")
+    os.unlink(control)
+
     print("[64-bit audio HAL kept]")
     name64 = "fedcba98-4567-89ef-0123-456789abcdef"
     inst64 = os.path.join(base, name64)
@@ -522,6 +588,35 @@ def main():
     check("vine_hal_service" not in read(os.path.join(R64, "system/product/etc/init/vine-rootless.rc")), "rc keeps the image's")
     ok, _ = h.call("stop", name64)
     check(ok, "stop the 64-bit instance")
+
+    print("[x86_64 ABI with native bridge and cached-property repair]")
+    namex86 = "fedcba98-4567-89ef-0123-456789abcdef-x86"
+    instx86 = os.path.join(base, namex86)
+    os.makedirs(instx86)
+    build_images(top, instx86, audio_hal_class=2, x86=True)
+    ok, text = h.call("start", namex86, instx86)
+    check(ok and h.wait_state(namex86, "running") is not None, "x86_64 preparation: " + text)
+    Rx86 = os.path.join(instx86, "rootless/rootfs")
+    sysp = os.path.join(Rx86, "system/build.prop")
+    vendp = os.path.join(Rx86, "vendor/build.prop")
+    expected = read(sysp)
+    check("ro.system.product.cpu.abilist=x86_64,arm64-v8a\n" in expected and
+          "ro.system.product.cpu.abilist64=x86_64,arm64-v8a\n" in expected and
+          "ro.system.product.cpu.abilist32=\n" in expected and
+          "ro.product.cpu.abilist=x86_64,arm64-v8a\n" in expected and
+          "ro.system_ext.product.cpu.abilist=x86_64\n" in expected and
+          "ro.system_ext.product.cpu.abilist32=\n" in expected, "native bridge preserved: " + expected)
+    check("ro.vendor.product.cpu.abilist=x86_64\n" in read(vendp), "pure x86_64 vendor stays x86_64")
+    check(h.call("stop", namex86)[0], "stop the x86 guest stand-in")
+    # Reproduce the old ABI overwrite; the rootfs is cached on restart.
+    open(sysp, "w").write(expected.replace("ro.system.product.cpu.abilist=x86_64,arm64-v8a\n",
+                                            "ro.system.product.cpu.abilist=arm64-v8a\n"))
+    open(vendp, "w").write("ro.vendor.product.cpu.abilist=arm64-v8a\nro.vendor.x=1\n")
+    ok, _ = h.call("start", namex86, instx86)
+    check(ok and h.wait_state(namex86, "running") is not None, "cached x86_64 preparation")
+    check(read(sysp) == expected, "restore both declared 64-bit ABIs")
+    check("ro.vendor.product.cpu.abilist=x86_64\n" in read(vendp), "ELF fallback restores native vendor ABI")
+    check(h.call("stop", namex86)[0], "stop the x86 restart")
 
     print("[profile change]")
     check("waydroid.stub_sensors_hal=1" in read(os.path.join(R, "vendor/waydroid.prop")), "stock sensor fallback")

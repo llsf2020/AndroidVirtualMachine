@@ -7,6 +7,7 @@
 #include <cstdio>
 #include <cstring>
 #include <dirent.h>
+#include <map>
 #include <sys/stat.h>
 #include <unistd.h>
 
@@ -230,6 +231,43 @@ bool is_elf32(const std::string& path) {
     return head && head->size() == 5 && head->compare(0, 4, "\x7f" "ELF") == 0 && (*head)[4] == 1;
 }
 
+// The kernel ABI of the ROM's init, not the host's CPU or a translated ABI.
+// Android's supported ELF64 images use little-endian e_machine.
+std::string native_abi64(const std::string& path) {
+    const auto head = read_file_prefix(path, 20);
+    if (!head || head->size() != 20 || head->compare(0, 4, "\x7f" "ELF") != 0 ||
+        (*head)[4] != 2 || (*head)[5] != 1) return "";
+    const unsigned machine = (unsigned char)(*head)[18] | ((unsigned)(unsigned char)(*head)[19] << 8);
+    if (machine == 62) return "x86_64";
+    if (machine == 183) return "arm64-v8a";
+    if (machine == 243) return "riscv64";
+    return "";
+}
+
+std::string abi_list_key(const std::string& key) {
+    if (key.rfind("ro.", 0) != 0) return "";
+    size_t suffix = key.find("product.cpu.abilist", 3);
+    if (suffix == std::string::npos || key[suffix - 1] != '.') return "";
+    const size_t end = suffix + strlen("product.cpu.abilist");
+    if (key.size() != end && key.substr(end) != "32" && key.substr(end) != "64") return "";
+    return key.substr(0, end);
+}
+
+std::string only_64bit_abis(const std::string& list) {
+    std::string out;
+    for (size_t pos = 0; pos < list.size();) {
+        const size_t comma = list.find(',', pos);
+        const auto abi = list.substr(pos, comma == std::string::npos ? comma : comma - pos);
+        if (abi == "arm64-v8a" || abi == "x86_64" || abi == "riscv64") {
+            if (!out.empty()) out += ',';
+            out += abi;
+        }
+        if (comma == std::string::npos) break;
+        pos = comma + 1;
+    }
+    return out;
+}
+
 // The HAL a vendor service binary serves, from its name:
 // android.hardware.media.omx@1.0-service -> android.hardware.media.omx
 std::string hal_of_binary(const std::string& path) {
@@ -348,7 +386,20 @@ Layout layout_for(const std::string& instance_path) {
     return l;
 }
 
-std::string props_64bit_only(const std::string& build_prop) {
+std::string props_64bit_only(const std::string& build_prop, const std::string& native_abi) {
+    // Prefer the ROM's explicit abilist64: this includes legitimate 64-bit
+    // native-bridge ABIs and repairs cached rootfses whose combined list
+    // was previously overwritten. Fall back to the combined list for
+    // older images that do not declare an explicit abilist64.
+    std::map<std::string, std::string> declared64, combined;
+    for (const auto& line : split_lines(build_prop)) {
+        const size_t eq = line.find('=');
+        if (eq == std::string::npos) continue;
+        const std::string key = line.substr(0, eq), base = abi_list_key(key);
+        if (base.empty()) continue;
+        if (key == base) combined[base] = only_64bit_abis(line.substr(eq + 1));
+        else if (key == base + "64") declared64[base] = only_64bit_abis(line.substr(eq + 1));
+    }
     std::string out;
     size_t pos = 0;
     while (pos < build_prop.size()) {
@@ -358,12 +409,21 @@ std::string props_64bit_only(const std::string& build_prop) {
         pos = has_nl ? nl + 1 : build_prop.size();
         const size_t eq = line.find('=');
         const std::string key = eq == std::string::npos ? "" : line.substr(0, eq);
-        // ro.<partition>.product.cpu.abilist[32], partition in [a-z]*
-        size_t p = 3;
-        while (key.rfind("ro.", 0) == 0 && p < key.size() && key[p] >= 'a' && key[p] <= 'z') ++p;
-        const std::string rest = key.rfind("ro.", 0) == 0 ? key.substr(p) : "";
-        if (rest == ".product.cpu.abilist") line = key + "=arm64-v8a";
-        else if (rest == ".product.cpu.abilist32") line = key + "=";
+        const std::string base = abi_list_key(key);
+        if (!base.empty()) {
+            if (key == base + "32") line = key + "=";
+            else {
+                std::string abi = declared64[base];
+                if (abi.empty()) {
+                    abi = combined[base];
+                    // If the explicit list is unavailable and the combined
+                    // list cannot even run init, trust the ROM's ELF ABI.
+                    if (!native_abi.empty() && ("," + abi + ",").find("," + native_abi + ",") == std::string::npos)
+                        abi = native_abi;
+                }
+                line = key + "=" + abi;
+            }
+        }
         else if (key == "ro.zygote") line = "ro.zygote=zygote64";
         out += line;
         if (has_nl) out += "\n";
@@ -458,10 +518,11 @@ bool prepare_rootfs(const Layout& l, const PrepOptions& o, std::string* error) {
     const bool own_audio_hal = !o.host_has_32bit && is_regular_file(hal_service) &&
                                is_elf32(R + "/vendor/bin/hw/android.hardware.audio.service");
     if (!o.host_has_32bit) {
+        const auto native_abi = native_abi64(R + "/system/bin/init");
         for (const char* f : {"/system/build.prop", "/vendor/build.prop", "/vendor/odm/etc/build.prop"}) {
             const auto text = read_file(R + f);
             if (!text) continue;
-            const std::string edited = props_64bit_only(*text);
+            const std::string edited = props_64bit_only(*text, native_abi);
             if (edited != *text && !write_mode(R + f, edited, 0644, error)) return false;
         }
         const std::string z = R + "/system/etc/init/hw";

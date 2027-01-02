@@ -25,6 +25,14 @@ namespace {
 
 const char* const kStateNames[] = {"stopped", "booting", "running", "error", "paused"};
 const int64_t kBinderdStartMs = 10000;
+const int64_t kBootGuardIntervalMs = 500;
+// Transient child exits during boot are normal. A substantial population
+// of unreaped direct children across checks is not; stop well before a
+// runaway guest can exhaust the host's process table.
+const size_t kBootZombieLimit = 32;
+const size_t kBootZombieHardLimit = 128;
+const int kBootGuardExit = 122;
+const char* const kBootGuardMessage = "Android boot protection: ";
 
 // Android's default PATH (init sets it, init.environ.rc does not)
 const char* const kGuestPath =
@@ -84,14 +92,16 @@ pid_t spawn(const std::vector<std::string>& argv, const std::string& cwd, const 
     _exit(127);
 }
 
-pid_t parent_of(pid_t pid) {
+pid_t parent_of(pid_t pid, char* process_state = nullptr) {
     const auto stat = read_file_prefix("/proc/" + std::to_string(pid) + "/stat", 1024);
     if (!stat) return -1;
     const size_t close_paren = stat->rfind(')');
     if (close_paren == std::string::npos) return -1;
     int ppid = -1;
     char state = 0;
-    return sscanf(stat->c_str() + close_paren + 1, " %c %d", &state, &ppid) == 2 ? ppid : -1;
+    if (sscanf(stat->c_str() + close_paren + 1, " %c %d", &state, &ppid) != 2) return -1;
+    if (process_state) *process_state = state;
+    return ppid;
 }
 
 std::vector<pid_t> all_pids() {
@@ -111,6 +121,15 @@ std::vector<pid_t> children_of(pid_t parent) {
     for (pid_t p : all_pids())
         if (parent_of(p) == parent) out.push_back(p);
     return out;
+}
+
+size_t zombie_children_of(pid_t parent) {
+    size_t count = 0;
+    for (pid_t p : all_pids()) {
+        char state = 0;
+        if (parent_of(p, &state) == parent && state == 'Z' && ++count >= kBootZombieHardLimit) break;
+    }
+    return count;
 }
 
 // Every process below `root` right now
@@ -147,11 +166,24 @@ void kill_own_tree() {
     }
 }
 
+std::string tail_file(const std::string& path, size_t lines, size_t max_bytes = 65536);
+
+bool fatal_reboot_loop(const std::string& kmsg) {
+    // Ignore ordinary init warnings and an isolated failed reboot. Two
+    // fatal/reboot-failed pairs in the current boot are unrecoverable here.
+    size_t fatal = 0, failed = 0;
+    for (const auto& line : split_lines(kmsg)) {
+        if (line.find("init: InitFatalReboot:") != std::string::npos) ++fatal;
+        if (line.find("init: reboot call returned:") != std::string::npos) ++failed;
+    }
+    return fatal >= 2 && failed >= 2;
+}
+
 // The keeper: subreaper for init and everything it starts. Exits with
 // init's status (128 + signal when killed) after killing the rest, or
 // with 0 after a SIGTERM.
 [[noreturn]] void keeper_main(const std::vector<std::string>& argv, const std::vector<std::string>& env,
-                              const std::string& cwd, int log, int report_fd) {
+                              const std::string& cwd, const std::string& boot_marker, int log, int report_fd) {
     prctl(PR_SET_PDEATHSIG, SIGTERM);
     prctl(PR_SET_CHILD_SUBREAPER, 1);
     redirect_stdio(log);
@@ -175,9 +207,30 @@ void kill_own_tree() {
     (void)!write(report_fd, &init, sizeof init);
     close(report_fd);
     if (init < 0) _exit(125);
+    bool guarding_boot = true;
+    int64_t next_check = monotonic_ms() + kBootGuardIntervalMs;
+    unsigned zombie_checks = 0;
     for (;;) {
+        // The keeper owns the guest tree and can still stop it even if
+        // the app/helper is busy waiting for a command.
+        if (guarding_boot && monotonic_ms() >= next_check) {
+            next_check = monotonic_ms() + kBootGuardIntervalMs;
+            const size_t zombies = zombie_children_of(init);
+            zombie_checks = zombies >= kBootZombieLimit ? zombie_checks + 1 : 0;
+            const char* why = nullptr;
+            if (fatal_reboot_loop(tail_file(cwd + "/dev/kmsg", 200))) why = "guest init entered a fatal reboot loop";
+            else if (zombies >= kBootZombieHardLimit || zombie_checks >= 2) why = "guest init is accumulating unreaped children";
+            if (why) {
+                fprintf(stderr, "%s%s\n", kBootGuardMessage, why);
+                kill_own_tree();
+                _exit(kBootGuardExit);
+            }
+            if (path_exists(boot_marker)) guarding_boot = false;
+        }
         siginfo_t info{};
-        if (sigwaitinfo(&set, &info) < 0) continue;
+        const int64_t until_check = std::max<int64_t>(0, next_check - monotonic_ms());
+        const timespec timeout{(time_t)(until_check / 1000), (long)(until_check % 1000) * 1000000L};
+        if ((guarding_boot ? sigtimedwait(&set, &info, &timeout) : sigwaitinfo(&set, &info)) < 0) continue;
         if (info.si_signo != SIGCHLD) {
             kill_own_tree();
             _exit(0);
@@ -222,11 +275,14 @@ bool exited(pid_t pid, int* code) {
 }
 
 // The last `lines` lines of a file, NULs (kmsg records) as line breaks
-std::string tail_file(const std::string& path, size_t lines, size_t max_bytes = 65536) {
-    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC);
+std::string tail_file(const std::string& path, size_t lines, size_t max_bytes) {
+    const int fd = open(path.c_str(), O_RDONLY | O_CLOEXEC | O_NONBLOCK | O_NOFOLLOW);
     if (fd < 0) return "";
     struct stat st{};
-    fstat(fd, &st);
+    if (fstat(fd, &st) != 0 || !S_ISREG(st.st_mode) || st.st_size < 0) {
+        close(fd);
+        return "";
+    }
     const off_t from = st.st_size > (off_t)max_bytes ? st.st_size - (off_t)max_bytes : 0;
     std::string text(st.st_size - from, '\0');
     const ssize_t n = pread(fd, text.data(), text.size(), from);
@@ -363,7 +419,7 @@ bool Instance::launch_init(std::string* error) {
     keeper_pid_ = fork();
     if (keeper_pid_ == 0) {
         close(report[0]);
-        keeper_main(argv, env, layout_.rootfs, log, report[1]); // init (and every service it forks) starts at the guest's /
+        keeper_main(argv, env, layout_.rootfs, layout_.run + "/boot_completed", log, report[1]); // init starts at the guest's /
     }
     close(report[1]);
     if (log >= 0) close(log);
@@ -420,6 +476,10 @@ void Instance::poll() {
     }
     if (exited(keeper_pid_, &code)) {
         keeper_pid_ = -1;
+        if (code == kBootGuardExit) {
+            const std::string detail = tail_file(layout_.logs + "/init.log", 1);
+            if (detail.rfind(kBootGuardMessage, 0) == 0) return fail(detail.substr(0, detail.size() - 1));
+        }
         if (code == 63) return fail("Guest init exited with 63. Check that its ELF architecture and type match this host.");
         return fail("Android stopped (init exited with " + std::to_string(code) + ")");
     }

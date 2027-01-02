@@ -28,7 +28,7 @@ int tawcroot_could_be_proc_relative(const char *p)
 {
 	static const char *const leaves[] = {
 		"maps", "stat", "version", "uptime", "loadavg", "devices",
-		"tcp", "tcp6", "overflowuid", "overflowgid",
+		"tcp", "tcp6", "overflowuid", "overflowgid", "kptr_restrict",
 		"exe", "cwd", "root",
 	};
 	const char *leaf = p;
@@ -384,6 +384,14 @@ int tawcroot_proc_shadow_classify(const char *path)
 		return TAWCROOT_PROC_SHADOW_OVERFLOWUID;
 	if (tawc_streq(path, "/proc/sys/kernel/overflowgid"))
 		return TAWCROOT_PROC_SHADOW_OVERFLOWGID;
+	/* Android second-stage init checks this before starting services.
+	 * Only the actual process serving as the explicit --init session's
+	 * virtual PID 1 gets the guest-local compatibility view, not a plain
+	 * tawcroot invocation or its descendant processes. */
+	if (tawc_streq(path, "/proc/sys/kernel/kptr_restrict") &&
+	    (tawcroot_namespace.session & TAWC_NS_INIT_SESSION) &&
+	    tawcroot_namespace.init_pid == tawc_getpid())
+		return TAWCROOT_PROC_SHADOW_KPTR_RESTRICT;
 	if (tawc_streq(path, "/proc/bus/pci/devices"))
 		return TAWCROOT_PROC_SHADOW_PCI_DEVICES;
 	if (tawc_streq(path, "/proc/stat"))
@@ -469,9 +477,10 @@ static long read_all_growable(int fd, long *region, size_t *cap)
 
 /* Create a CLOEXEC memfd preloaded with `len` bytes and rewound to
  * offset 0. Returns the fd or -errno. */
-static long memfd_from_bytes(const char *name, const char *bytes, size_t len)
+static long memfd_from_bytes_flags(const char *name, const char *bytes, size_t len,
+				   unsigned int flags)
 {
-	long memfd = tawc_memfd_create(name, 1U /*MFD_CLOEXEC*/);
+	long memfd = tawc_memfd_create(name, flags);
 	if (memfd < 0) return memfd;
 	size_t written = 0;
 	while (written < len) {
@@ -489,6 +498,32 @@ static long memfd_from_bytes(const char *name, const char *bytes, size_t len)
 		return sk;
 	}
 	return memfd;
+}
+
+static long memfd_from_bytes(const char *name, const char *bytes, size_t len)
+{
+	return memfd_from_bytes_flags(name, bytes, len, MFD_CLOEXEC);
+}
+
+/* There is no separate guest kernel in rootless mode, so this is only
+ * the virtual init's local, immutable interface value. It is not a
+ * claim about host kernel pointer protection, and never probes or
+ * mutates the host sysctl. The host kernel's access controls still apply
+ * to every real kernel resource. Use a sealed memfd: even a caller with
+ * the backing fd cannot reduce this value by write or truncate. */
+static long open_proc_kptr_restrict_shadow(void)
+{
+	long fd = memfd_from_bytes_flags("tawcroot-kptr-restrict", "2\n", 2,
+					 MFD_CLOEXEC | MFD_ALLOW_SEALING);
+	if (fd < 0) return fd;
+	long r = tawc_fcntl((int)fd, F_ADD_SEALS,
+			    F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE);
+	if (r == 0) r = TAWC_RAW(TAWC_SYS_fchmod, fd, 0444, 0, 0, 0, 0);
+	if (r < 0) {
+		tawc_close((int)fd);
+		return r;
+	}
+	return fd;
 }
 
 static long open_proc_maps_shadow(void)
@@ -727,6 +762,8 @@ long tawcroot_proc_shadow_open(int kind)
 		return open_proc_overflow_id_shadow("tawcroot-overflowuid");
 	case TAWCROOT_PROC_SHADOW_OVERFLOWGID:
 		return open_proc_overflow_id_shadow("tawcroot-overflowgid");
+	case TAWCROOT_PROC_SHADOW_KPTR_RESTRICT:
+		return open_proc_kptr_restrict_shadow();
 	case TAWCROOT_PROC_SHADOW_PCI_DEVICES:
 		return open_proc_bus_pci_devices_shadow();
 	case TAWCROOT_PROC_SHADOW_STAT:

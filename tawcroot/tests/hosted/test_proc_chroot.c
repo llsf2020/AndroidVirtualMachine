@@ -6,6 +6,7 @@
 
 #include <cleat/test.h>
 
+#include <errno.h>
 #include <fcntl.h>
 #include <signal.h>
 #include <stdio.h>
@@ -17,10 +18,12 @@
 #include <unistd.h>
 
 #include "hosted.h"
+#include "raw_syscall_host.h"
 #include "../integration/rootfs_helpers.h"
 
 #include "errno_neg.h"
 #include "fdtab.h"
+#include "namespace.h"
 #include "path.h"
 #include "proc_shadow.h"
 #include "sysnr.h"
@@ -112,6 +115,96 @@ test(hosted_proc_overflowuid_shadow_content)
 	th_teardown(&v);
 }
 
+/* Model a denied host sysctl without ever opening it. If a future
+ * regression forwards a path naming the sysctl, fail the call and
+ * record the attempt rather than risk touching the real kernel file. */
+static int kptr_host_attempts;
+static bool deny_host_kptr(long nr, const long args[6], long *ret)
+{
+	if (nr != TAWC_SYS_openat && nr != TAWC_SYS_fstatat &&
+	    nr != TAWC_SYS_statx && nr != TAWC_SYS_faccessat)
+		return false;
+	const char *path = (const char *)args[1];
+	if (!path || !strstr(path, "kptr_restrict")) return false;
+	kptr_host_attempts++;
+	*ret = TAWC_EACCES;
+	return true;
+}
+
+test(hosted_proc_kptr_restrict_init_only_immutable)
+{
+	th_view v;
+	th_setup(&v, "proc-kptr");
+	const char *path = "/proc/sys/kernel/kptr_restrict";
+	struct tawc_namespace saved = tawcroot_namespace;
+	tawcroot_namespace.session = 0;
+	tawcroot_namespace.init_pid = 0;
+	test_int_eq(tawcroot_proc_shadow_classify(path), TAWCROOT_PROC_SHADOW_NONE);
+	tawcroot_namespace.init_pid = getpid();
+	test_int_eq(tawcroot_proc_shadow_classify(path), TAWCROOT_PROC_SHADOW_NONE);
+	tawcroot_namespace.session = TAWC_NS_INIT_SESSION;
+	tawcroot_namespace.init_pid = getpid() + 1;
+	test_int_eq(tawcroot_proc_shadow_classify(path), TAWCROOT_PROC_SHADOW_NONE);
+	tawcroot_namespace.init_pid = getpid();
+	test_int_eq(tawcroot_proc_shadow_classify(path), TAWCROOT_PROC_SHADOW_KPTR_RESTRICT);
+	test_int_eq(tawcroot_proc_shadow_classify("/proc/sys/kernel/kptr_restrict-extra"),
+		    TAWCROOT_PROC_SHADOW_NONE);
+	test_int_eq(tawcroot_proc_shadow_classify("/proc/sys/kernel/panic"),
+		    TAWCROOT_PROC_SHADOW_NONE);
+	test_int_eq(tawcroot_proc_shadow_classify("/proc/sys/kernel/overflowuid"),
+		    TAWCROOT_PROC_SHADOW_OVERFLOWUID);
+
+	kptr_host_attempts = 0;
+	tawcroot_test_raw_hook = deny_host_kptr;
+	int pfd = open("/proc", O_PATH | O_DIRECTORY | O_CLOEXEC);
+	test_true(pfd >= 0);
+	for (int relative = 0; relative < 2; relative++) {
+		int dirfd = relative ? pfd : AT_FDCWD;
+		const char *name = relative ? "sys/kernel/kptr_restrict" : path;
+		long fd = th_sys(TAWC_SYS_openat, dirfd, name, O_RDONLY | O_CLOEXEC, 0, 0, 0);
+		test_true(fd >= 0);
+		char buf[8] = {0};
+		test_int_eq(read((int)fd, buf, sizeof buf - 1), 2);
+		test_str_eq(buf, "2\n");
+		test_int_eq(fcntl((int)fd, F_GETFD) & FD_CLOEXEC, FD_CLOEXEC);
+		int seals = F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE;
+		int actual_seals = fcntl((int)fd, F_GET_SEALS);
+		test_true(actual_seals >= 0);
+		test_int_eq(actual_seals & seals, seals);
+		test_int_eq(lseek((int)fd, 0, SEEK_SET), 0);
+		test_int_eq(write((int)fd, "0\n", 2), -1);
+		test_int_eq(errno, EPERM);
+		test_int_eq(ftruncate((int)fd, 0), -1);
+		test_int_eq(errno, EPERM);
+		memset(buf, 0, sizeof buf);
+		test_int_eq(read((int)fd, buf, sizeof buf - 1), 2);
+		test_str_eq(buf, "2\n");
+		test_int_eq(close((int)fd), 0);
+
+		struct stat st;
+		struct statx stx;
+		test_int_eq(th_sys(TAWC_SYS_fstatat, dirfd, name, &st, 0, 0, 0), 0);
+		test_int_eq(st.st_mode, S_IFREG | 0444);
+		test_int_eq(th_sys(TAWC_SYS_statx, dirfd, name, 0, STATX_BASIC_STATS, &stx, 0), 0);
+		test_int_eq(stx.stx_mode, S_IFREG | 0444);
+		test_int_eq(th_sys(TAWC_SYS_faccessat, dirfd, name, F_OK, 0, 0, 0), 0);
+		test_int_eq(th_sys(TAWC_SYS_faccessat, dirfd, name, R_OK, 0, 0, 0), 0);
+		test_int_eq(th_sys(TAWC_SYS_faccessat, dirfd, name, W_OK, 0, 0, 0), TAWC_EACCES);
+		test_int_eq(th_sys(TAWC_SYS_faccessat, dirfd, name, X_OK, 0, 0, 0), TAWC_EACCES);
+		const int denied[] = { O_WRONLY, O_RDWR, O_RDONLY | O_TRUNC,
+			O_RDONLY | O_CREAT, O_RDONLY | O_APPEND, O_WRONLY | O_TRUNC };
+		for (size_t i = 0; i < sizeof denied / sizeof denied[0]; i++)
+			test_int_eq(th_sys(TAWC_SYS_openat, dirfd, name, denied[i], 0600, 0, 0), TAWC_EACCES);
+		test_int_eq(th_sys(TAWC_SYS_openat, dirfd, name, O_RDONLY | O_DIRECTORY, 0, 0, 0), TAWC_ENOTDIR);
+		test_int_eq(th_sys(TAWC_SYS_openat, dirfd, name, O_PATH, 0, 0, 0), TAWC_EOPNOTSUPP);
+	}
+	test_int_eq(kptr_host_attempts, 0);
+	tawcroot_test_raw_hook = NULL;
+	test_int_eq(close(pfd), 0);
+	tawcroot_namespace = saved;
+	th_teardown(&v);
+}
+
 /* --- shadow metadata: stat / statx / access ----------------------------- */
 
 /* Every shadowed absolute path, with the kind it must classify to. The
@@ -130,6 +223,7 @@ static const struct { const char *path; int kind; } shadow_paths[] = {
 	{ "/proc/self/net/tcp6",             TAWCROOT_PROC_SHADOW_TCP6 },
 	{ "/sys/fs/selinux/status",          TAWCROOT_PROC_SHADOW_SELINUX_STATUS },
 	{ "/sys/fs/selinux/enforce",         TAWCROOT_PROC_SHADOW_SELINUX_ENFORCE },
+	{ "/proc/sys/kernel/kptr_restrict",  TAWCROOT_PROC_SHADOW_KPTR_RESTRICT },
 };
 #define N_SHADOW_PATHS ((int)(sizeof shadow_paths / sizeof shadow_paths[0]))
 
@@ -140,6 +234,11 @@ test(hosted_proc_shadow_metadata_synthesized)
 
 	for (int i = 0; i < N_SHADOW_PATHS; i++) {
 		const char *path = shadow_paths[i].path;
+		struct tawc_namespace saved = tawcroot_namespace;
+		if (shadow_paths[i].kind == TAWCROOT_PROC_SHADOW_KPTR_RESTRICT) {
+			tawcroot_namespace.session |= TAWC_NS_INIT_SESSION;
+			tawcroot_namespace.init_pid = getpid();
+		}
 		test_int_eq(tawcroot_proc_shadow_classify(path),
 			    shadow_paths[i].kind);
 
@@ -175,6 +274,7 @@ test(hosted_proc_shadow_metadata_synthesized)
 				   W_OK, 0, 0, 0), TAWC_EACCES);
 		test_int_eq(th_sys(TAWC_SYS_faccessat, AT_FDCWD, path,
 				   X_OK, 0, 0, 0), TAWC_EACCES);
+		tawcroot_namespace = saved;
 	}
 
 	th_teardown(&v);
@@ -239,6 +339,11 @@ test(hosted_proc_shadow_open_stat_lockstep)
 	 * fails both ways. */
 	for (int i = 0; i < N_SHADOW_PATHS; i++) {
 		const char *path = shadow_paths[i].path;
+		struct tawc_namespace saved = tawcroot_namespace;
+		if (shadow_paths[i].kind == TAWCROOT_PROC_SHADOW_KPTR_RESTRICT) {
+			tawcroot_namespace.session |= TAWC_NS_INIT_SESSION;
+			tawcroot_namespace.init_pid = getpid();
+		}
 		long fd = th_sys(TAWC_SYS_openat, AT_FDCWD, path,
 				 O_RDONLY, 0, 0, 0);
 		test_true(fd >= 0);
@@ -247,6 +352,7 @@ test(hosted_proc_shadow_open_stat_lockstep)
 		struct stat st;
 		test_int_eq(th_sys(TAWC_SYS_fstatat, AT_FDCWD, path,
 				   &st, 0, 0, 0), 0);
+		tawcroot_namespace = saved;
 	}
 
 	th_teardown(&v);
