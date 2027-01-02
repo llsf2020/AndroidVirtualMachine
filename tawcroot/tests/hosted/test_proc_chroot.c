@@ -322,6 +322,55 @@ test(hosted_proc_kptr_restrict_chmod_denial_needs_verified_seals)
 	th_teardown(&v);
 }
 
+/* Android 13 init accepts the first available kptr value by readback,
+ * not by the output stream's write result. Only the exact observed probe
+ * may open, and each returned fd is an immutable independent snapshot. */
+test(hosted_proc_kptr_restrict_init_probe_never_writes)
+{
+	th_view v;
+	th_setup(&v, "proc-kptr-init-probe");
+	struct tawc_namespace saved = tawcroot_namespace;
+	tawcroot_namespace.session = TAWC_NS_INIT_SESSION;
+	tawcroot_namespace.init_pid = getpid();
+	const char *path = "/proc/sys/kernel/kptr_restrict";
+	const int flags = O_WRONLY | O_CREAT | O_TRUNC;
+	kptr_host_attempts = 0;
+	tawcroot_test_raw_hook = deny_host_kptr;
+	long input = th_sys(TAWC_SYS_openat, AT_FDCWD, path, O_RDONLY, 0, 0, 0);
+	test_true(input >= 0);
+	int matched = 0;
+	for (int value = 4; value >= 2; value--) {
+		long output = th_sys(TAWC_SYS_openat, AT_FDCWD, path, flags, 0666, 0, 0);
+		test_true(output >= 0);
+		const int required = F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE;
+		int seals = fcntl((int)output, F_GET_SEALS);
+		test_true(seals >= 0);
+		test_int_eq(seals & required, required);
+		char proposed[2] = { '0' + value, '\n' };
+		test_int_eq(write((int)output, proposed, sizeof proposed), -1);
+		test_int_eq(errno, EPERM);
+		test_int_eq(ftruncate((int)output, 0), -1);
+		test_int_eq(errno, EPERM);
+		test_int_eq(close((int)output), 0);
+		test_int_eq(lseek((int)input, 0, SEEK_SET), 0);
+		char actual[4] = {0};
+		test_int_eq(read((int)input, actual, sizeof actual - 1), 2);
+		test_str_eq(actual, "2\n");
+		if (actual[0] == proposed[0]) { matched = value; break; }
+	}
+	test_int_eq(matched, 2);
+	test_int_eq(close((int)input), 0);
+	const int denied[] = { O_WRONLY | O_CREAT, O_WRONLY | O_TRUNC,
+		O_RDWR | O_CREAT | O_TRUNC, flags | O_APPEND, flags | O_EXCL };
+	for (size_t i = 0; i < sizeof denied / sizeof denied[0]; i++)
+		test_int_eq(th_sys(TAWC_SYS_openat, AT_FDCWD, path, denied[i], 0666, 0, 0), TAWC_EACCES);
+	test_int_eq(th_sys(TAWC_SYS_faccessat, AT_FDCWD, path, W_OK, 0, 0, 0), TAWC_EACCES);
+	test_int_eq(kptr_host_attempts, 0);
+	tawcroot_test_raw_hook = NULL;
+	tawcroot_namespace = saved;
+	th_teardown(&v);
+}
+
 /* --- shadow metadata: stat / statx / access ----------------------------- */
 
 /* Every shadowed absolute path, with the kind it must classify to. The

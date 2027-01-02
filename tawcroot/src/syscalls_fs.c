@@ -344,13 +344,24 @@ static long handle_openat_fetched(struct tawcroot_path_scratch *scratch,
 	if (shadow_read || (tawcroot_namespace.session & TAWC_NS_INIT_SESSION)) {
 		int kind = proc_shadow_classify_at(scratch, dirfd, path);
 		if (shadow_kind) *shadow_kind = kind;
+		int kptr_probe = 0;
 		if (kind == TAWCROOT_PROC_SHADOW_KPTR_RESTRICT) {
 			if (flags & O_DIRECTORY) return TAWC_ENOTDIR;
 			if (flags & O_PATH) return TAWC_EOPNOTSUPP;
-			if (!shadow_read || (flags & (O_CREAT | O_TRUNC | O_APPEND | O_EXCL)))
+			/* Android 13 init's SetHighestAvailableOptionValue first opens
+			 * an input stream, then probes 4, 3, 2 with an output stream.
+			 * It tests output-open success and compares the input readback,
+			 * not the write/close status. Allow precisely the observed
+			 * absolute-path probe to OPEN an independent sealed snapshot;
+			 * O_CREAT/O_TRUNC never reach the host or change the snapshot.
+			 * All actual writes, even a write of 2, still fail in the
+			 * kernel. Readback only matches the existing guest value 2. */
+			kptr_probe = tawc_streq(path, "/proc/sys/kernel/kptr_restrict") &&
+				     flags == (O_WRONLY | O_CREAT | O_TRUNC);
+			if (!kptr_probe && (!shadow_read || (flags & (O_CREAT | O_TRUNC | O_APPEND | O_EXCL))))
 				return TAWC_EACCES;
 		}
-		if (shadow_read && kind != TAWCROOT_PROC_SHADOW_NONE) {
+		if ((shadow_read || kptr_probe) && kind != TAWCROOT_PROC_SHADOW_NONE) {
 			long shadow = tawcroot_proc_shadow_open(kind);
 			/* The shadow memfds are created MFD_CLOEXEC.
 			 * If the guest didn't ask for O_CLOEXEC, clear
