@@ -1,0 +1,128 @@
+name: AVM offline partition packaging
+on:
+  workflow_dispatch:
+    inputs:
+      system_run:
+        description: Successful main rom-spike System run ID
+        required: true
+        type: string
+      release_id:
+        description: Existing unpublished prerelease ID holding vendor-input.zip
+        required: true
+        type: string
+      vendor_sha256:
+        description: Exact SHA256 of the independently verified local Vendor image
+        required: true
+        type: string
+
+permissions:
+  actions: read
+  contents: write
+
+concurrency:
+  group: avm-offline-package-${{ inputs.release_id }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    if: github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 75
+    env:
+      SYSTEM_RUN: ${{ inputs.system_run }}
+      RELEASE_ID: ${{ inputs.release_id }}
+      VENDOR_SHA256: ${{ inputs.vendor_sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
+        with:
+          persist-credentials: false
+          sparse-checkout: |
+            .github/actions/rom-monitor
+            rom
+
+      - name: Validate inputs and download the source partitions
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          [[ "$SYSTEM_RUN" =~ ^[1-9][0-9]{0,19}$ && "$RELEASE_ID" =~ ^[1-9][0-9]{0,19}$ && "$VENDOR_SHA256" =~ ^[a-f0-9]{64}$ ]]
+          run=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SYSTEM_RUN")
+          echo "$run" | jq -e --arg repo "$GITHUB_REPOSITORY" '.head_repository.full_name == $repo and .head_branch == "main" and .path == ".github/workflows/rom-spike.yml" and .event == "workflow_dispatch" and .conclusion == "success"' >/dev/null
+          source_sha=$(echo "$run" | jq -er .head_sha)
+          release=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID")
+          echo "$release" | jq -e --arg tag "avm-rom-x86_64-$SYSTEM_RUN" --arg sha "$source_sha" '.draft == true and .prerelease == true and .tag_name == $tag and .target_commitish == $sha' >/dev/null
+          vendor_asset=$(echo "$release" | jq -er '[.assets[]|select(.name=="vendor-input.zip" and .state=="uploaded" and .size>0 and .size<1073741824)] | if length==1 then .[0].id else error("Missing unique Vendor input") end')
+          mkdir -p inputs/system inputs/vendor
+          gh run download "$SYSTEM_RUN" -R "$GITHUB_REPOSITORY" -n "partition-system-$SYSTEM_RUN" -D inputs/system
+          gh api -H 'Accept: application/octet-stream' "repos/$GITHUB_REPOSITORY/releases/assets/$vendor_asset" > inputs/vendor.zip
+          python3 - <<'PY'
+          from pathlib import Path
+          import zipfile
+          with zipfile.ZipFile("inputs/vendor.zip") as z:
+              expected = {"vendor.img", "vendor.source", "vendor.sha256"}
+              if len(z.infolist()) != 3 or set(z.namelist()) != expected:
+                  raise SystemExit("Unexpected Vendor archive entries")
+              if any(i.file_size <= 0 or i.file_size > (2**30 if i.filename == "vendor.img" else 4096) for i in z.infolist()):
+                  raise SystemExit("Unexpected Vendor input sizes")
+              z.extractall(Path("inputs/vendor"))
+          PY
+          (cd inputs/vendor; printf '%s  vendor.img\n' "$VENDOR_SHA256" | cmp - vendor.sha256; sha256sum -c vendor.sha256)
+          (cd inputs/system; grep -Ex '[a-f0-9]{64}  system\.img' system.sha256; sha256sum -c system.sha256)
+          cmp inputs/system/system.source inputs/vendor/vendor.source
+          grep -Ex '[1-9][0-9]* [1-9][0-9]* avm_x86_64' inputs/system/system.source
+          grep -Ex '[a-f0-9]{64}  -' inputs/system/system.source
+          echo "Verified exact source identity and both partition digests."
+          mkdir images
+          mv inputs/system/system.{img,source,sha256} inputs/vendor/vendor.{img,source,sha256} images/
+
+      - name: Install image verification tools
+        run: |
+          set -euo pipefail
+          sudo apt-get -o Acquire::Retries=3 update -qq
+          sudo apt-get -o Acquire::Retries=3 install -y -qq e2fsprogs android-sdk-libsparse-utils
+
+      - name: Assemble and verify Full x86_64 ROM
+        run: |
+          set -euo pipefail
+          bash .github/actions/rom-monitor/assemble.sh images products avm_x86_64-userdebug
+          python3 rom/package_slot.py products full AVM-Full-x86_64 'AVM Full x86_64' --abi x86_64 --require-native-init
+          (cd full; sha256sum -c AVM-Full-x86_64.vrom.sha256)
+          mkdir original
+          unzip -q full/AVM-Full-x86_64.vrom system.img vendor.img -d original
+
+      - name: Build and verify Lite and lossless XZ packages
+        run: |
+          set -euo pipefail
+          python3 rom/lite.py --abi x86_64
+          (cd lite; sha256sum -c AVM-Lite-x86_64.vrom.sha256)
+          mkdir transfer
+          name=AVM-Lite-x86_64.vrom
+          xz -T2 -9 -c "$name" > "transfer/$name.xz"
+          xz -dc "transfer/$name.xz" | cmp - "$name"
+          (cd transfer; sha256sum "$name.xz" > "$name.xz.sha256"; sha256sum -c "$name.xz.sha256")
+          echo "Verified Full, Lite and XZ; boot test is separate."
+
+      - name: Upload only verified ROM files to the existing draft Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          set -euo pipefail
+          for f in full/AVM-Full-x86_64.vrom full/AVM-Full-x86_64.vrom.sha256 lite/AVM-Lite-x86_64.vrom lite/AVM-Lite-x86_64.vrom.sha256 transfer/AVM-Lite-x86_64.vrom.xz transfer/AVM-Lite-x86_64.vrom.xz.sha256; do
+            name=$(basename "$f")
+            size=$(stat -c %s "$f")
+            digest=$(sha256sum "$f" | cut -d' ' -f1)
+            (( size > 0 && size < 2147483648 ))
+            release=$(gh api "repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID")
+            echo "$release" | jq -e --arg tag "avm-rom-x86_64-$SYSTEM_RUN" '.draft == true and .prerelease == true and .tag_name == $tag' >/dev/null
+            existing=$(echo "$release" | jq -c --arg name "$name" '[.assets[]|select(.name==$name)]')
+            if [[ "$existing" != '[]' ]]; then
+              echo "$existing" | jq -e --arg digest "sha256:$digest" --argjson size "$size" 'length==1 and .[0].state=="uploaded" and .[0].size==$size and .[0].digest==$digest' >/dev/null
+              echo "Already verified $name; not overwriting."
+              continue
+            fi
+            result=$(curl --fail --silent --show-error --request POST -H "Authorization: Bearer $GH_TOKEN" -H 'Content-Type: application/octet-stream' --data-binary "@$f" "https://uploads.github.com/repos/$GITHUB_REPOSITORY/releases/$RELEASE_ID/assets?name=$name")
+            echo "$result" | jq -e --arg name "$name" --arg digest "sha256:$digest" --argjson size "$size" '.name==$name and .state=="uploaded" and .size==$size and .digest==$digest' >/dev/null
+            echo "Verified uploaded $name ($size bytes)"
+          done
+          echo "Draft retained for review. No release publication or paid cache."
+
