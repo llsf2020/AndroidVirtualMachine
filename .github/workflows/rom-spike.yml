@@ -32,6 +32,10 @@ on:
       offline_vendor_source:
         description: Verified local Vendor identity (number epoch product revision_hash); build System only, no packaging
         type: string
+      relay:
+        description: Public x86_64 System only, up to three jobs with out transfer
+        type: boolean
+        default: true
       build_jobs:
         description: Parallel Ninja jobs (Soong graph generation stays single-threaded)
         type: choice
@@ -98,14 +102,17 @@ jobs:
       fail-fast: false
       matrix:
         partition: ${{ fromJSON(needs.prepare.outputs.partitions) }}
-    env:
+    outputs:
+      digest: ${{ steps.handoff.outputs.digest }}
+    env: &partition_env
+      RELAY: ${{ inputs.relay && inputs.build && inputs.lunch_target == 'avm_x86_64-userdebug' && matrix.partition == 'system' && github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public' }}
       ROM_TARGET: ${{ inputs.lunch_target }}
       ROM_PARTITION: ${{ matrix.partition }}
       BUILD_DATETIME: ${{ needs.prepare.outputs.epoch }}
       BUILD_NUMBER: ${{ needs.prepare.outputs.number }}
     runs-on: ubuntu-24.04
     timeout-minutes: 358
-    steps:
+    steps: &partition_steps
       - name: Record start time
         run: echo "JOB_START=$(date +%s)" >> "$GITHUB_ENV"
 
@@ -284,7 +291,7 @@ jobs:
             cc-v1-${{ inputs.lunch_target }}-${{ matrix.partition }}-
 
       - name: Restore only the requested Ninja checkpoint
-        if: inputs.resume_run != ''
+        if: github.job == 'spike' && inputs.resume_run != ''
         uses: actions/cache/restore@0057852bfaa89a56745cba8c7296529d2fc39830
         with:
           path: /aosp/checkpoint
@@ -294,7 +301,7 @@ jobs:
           fail-on-cache-miss: false
 
       - name: Recover the early checkpoint if the runner disconnected
-        if: inputs.resume_run != ''
+        if: github.job == 'spike' && inputs.resume_run != ''
         env:
           GH_TOKEN: ${{ github.token }}
           SOURCE_RUN: ${{ inputs.resume_run }}
@@ -309,8 +316,22 @@ jobs:
           zstd -dc /aosp/recover/early.tar.zst | python3 .github/actions/rom-monitor/checkpoint.py unpack
 
       - name: Verify checkpoint before restoring completed objects
-        if: inputs.resume_run != ''
+        if: github.job == 'spike' && inputs.resume_run != ''
         run: GITHUB_SHA="${{ needs.prepare.outputs.checkpoint_sha }}" python3 .github/actions/rom-monitor/checkpoint.py restore
+
+      - name: Verify and restore this run's complete output tree
+        if: github.job != 'spike'
+        env:
+          EXPECTED_DIGEST: ${{ github.job == 'finish' && needs.continue_system.outputs.digest || needs.spike.outputs.digest }}
+          GH_TOKEN: ${{ github.token }}
+          TMPDIR: /aosp
+        run: |
+          set -euo pipefail
+          [[ "$RELAY" == true && "$EXPECTED_DIGEST" =~ ^[a-f0-9]{64}$ ]]
+          start=$SECONDS
+          gh run download "$GITHUB_RUN_ID" -n "out-$EXPECTED_DIGEST" -D /aosp/handoff
+          echo "Download seconds $((SECONDS-start))" >> "$GITHUB_STEP_SUMMARY"
+          python3 .github/actions/rom-monitor/relay.py restore
 
       - name: Build (stops before the job limit)
         id: compile
@@ -320,6 +341,9 @@ jobs:
           LUNCH_TARGET: ${{ inputs.lunch_target }}
         run: |
           set -euo pipefail
+          if [[ -s "$SRC/out/.ninja_log" ]]; then
+            python3 .github/actions/rom-monitor/relay.py before
+          fi
           mkdir -p /aosp/ccache
           cat > /aosp/Dockerfile <<'EOF'
           FROM ubuntu:22.04
@@ -332,8 +356,19 @@ jobs:
           # No COPY instructions. Keep the AOSP source out of the Docker context.
           docker build -t aosp-builder - < /aosp/Dockerfile 2>&1 | tee /aosp/build.log
           t0=$(date +%s)
-          # Reserve 33 min for cache, diagnostics and upload. timeout 0 disables the limit.
-          budget=$(( 325 * 60 - (t0 - JOB_START) ))
+          minutes=325
+          if [[ "$RELAY" == true ]]; then
+            # Reserve 63 minutes for packing, transfer and diagnostics.
+            if [[ "$GITHUB_JOB" != finish ]]; then minutes=295; fi
+            case "$GITHUB_JOB" in
+              spike) cap=3 ;;
+              continue_system) cap=2 ;;
+              finish) cap=1 ;;
+            esac
+            if (( BUILD_JOBS > cap )); then BUILD_JOBS=$cap; fi
+            touch /aosp/serialize-heavy
+          fi
+          budget=$(( minutes * 60 - (t0 - JOB_START) ))
           if (( budget <= 0 )); then
             echo "::error::No time left for the build" | tee -a /aosp/build.log
             exit 1
@@ -366,25 +401,35 @@ jobs:
           # Blueprint deliberately starts the builder with env -i. Set the
           # GC target there too, including on Go versions before GOMEMLIMIT.
           python3 .github/actions/rom-monitor/tune.py | tee -a /aosp/build.log
-          echo "$((JOB_START + 325 * 60))" > "$RUNNER_TEMP/rom-monitor/deadline"
+          if [[ "$RELAY" == true ]]; then
+            # Normalize only verified sources after patching. Preserve output mtimes.
+            find "$SRC" \( -path "$SRC/out" -o -name .repo -o -name .git \) -prune -o -type f -exec touch -d "@$BUILD_DATETIME" {} +
+          fi
+          budget=$((JOB_START + minutes * 60 - $(date +%s)))
+          (( budget > 0 )) || exit 1
+          echo "$((JOB_START + minutes * 60))" > "$RUNNER_TEMP/rom-monitor/deadline"
           echo "cpu=$cpu_limit ram=${ram_mb}MiB" | tee -a /aosp/build.log
           container="rom-build-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT"
           echo "$container" > "$RUNNER_TEMP/rom-monitor/container"
           trap 'docker rm -f "$container" >/dev/null 2>&1 || true' EXIT
           rc=0
+          t0=$(date +%s)
           timeout --signal=INT --kill-after=120 "$budget" docker run --name "$container" \
             --cpus "$cpu_limit" "${cpu_options[@]}" --memory "${ram_mb}m" --memory-swap "$((ram_mb + 18432))m" \
             -e GOMAXPROCS -e GOMEMLIMIT -e NINJA_HIGHMEM_NUM_JOBS=1 \
             -e CC_WRAPPER=/usr/bin/ccache -e USE_CCACHE=true -e CCACHE_DIR=/aosp/ccache -e CCACHE_COMPILERCHECK=content \
-            -e ROM_PARTITION -e BUILD_NUMBER -e BUILD_DATETIME \
+            -e RELAY -e ROM_PARTITION -e BUILD_NUMBER -e BUILD_DATETIME \
             -u "$(id -u):$(id -g)" -e HOME=/tmp -e USER=ci -e LUNCH_TARGET -e BUILD_JOBS \
             -v /aosp:/aosp -w "$SRC" aosp-builder \
-            bash -c 'ccache -M 3000M && ccache -z && source build/envsetup.sh && lunch "$LUNCH_TARGET" && m -j"$BUILD_JOBS" "${ROM_PARTITION}image"' \
-            >> /aosp/build.log 2>&1 || rc=$?
+            bash -c 'ccache -M 3000M && ccache -z && source build/envsetup.sh && lunch "$LUNCH_TARGET" && { if [[ "$RELAY" == true ]]; then export NINJA_ARGS="-d explain"; fi; } && m -j"$BUILD_JOBS" "${ROM_PARTITION}image"' \
+            2>&1 | python3 .github/actions/rom-monitor/build-log.py /aosp >> /aosp/build.log || rc=$?
           docker inspect --format 'status={{.State.Status}} exit={{.State.ExitCode}} oom={{.State.OOMKilled}}' \
             "$container" | tee -a /aosp/build.log || true
           echo "docker result=$rc" | tee -a /aosp/build.log
+          retry=false
+          if grep -q '^status=.* oom=true$' /aosp/build.log; then retry=true; fi
           if (( (rc == 124 || rc == 130 || rc == 137) && $(date +%s) - t0 >= budget )); then
+            retry=true
             echo "::warning::Build time budget reached. Check container OOM status and last Ninja step." | tee -a /aosp/build.log
           fi
           echo "BUILD_RC=$rc" >> "$GITHUB_ENV"
@@ -402,16 +447,48 @@ jobs:
           if (( rc == 0 )); then
             find "$SRC/out/target/product" -maxdepth 2 -name '*.img' -printf '%P %s bytes\n' | tee /aosp/images.log
           fi
+          if [[ -f /aosp/ineffective ]]; then
+            echo "::error::Restored Ninja graph rescheduled most previous work. Check explain.log"
+            exit 1
+          fi
+          if [[ "$RELAY" == true && "$GITHUB_JOB" != finish && "$retry" == true && "$rc" != 0 ]]; then
+            echo "transfer=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           exit "$rc"
 
+      - name: Measure and split the stopped System output
+        id: handoff
+        if: steps.compile.outputs.transfer == 'true'
+        timeout-minutes: 20
+        run: |
+          touch "$RUNNER_TEMP/rom-monitor/stop"
+          python3 .github/actions/rom-monitor/relay.py save
+          echo "UPLOAD_START=$(date +%s)" >> "$GITHUB_ENV"
+
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
+        if: steps.handoff.outputs.digest != ''
+        timeout-minutes: 32
+        with:
+          name: out-${{ steps.handoff.outputs.digest }}
+          path: /aosp/handoff/
+          compression-level: 0
+          retention-days: 1
+          if-no-files-found: error
+          overwrite: true
+
+      - name: Record transfer time
+        if: steps.handoff.outputs.digest != ''
+        run: echo "Upload seconds $(( $(date +%s) - UPLOAD_START ))" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Stage and checksum the requested partition only
-        if: inputs.build
+        if: inputs.build && steps.compile.outputs.transfer != 'true'
         run: |
           set -euo pipefail
           bash .github/actions/rom-monitor/stage.sh "$SRC/out/target/product" /aosp/revisions.txt /aosp/image
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9
-        if: inputs.build
+        if: inputs.build && steps.compile.outputs.transfer != 'true'
         with:
           name: partition-${{ matrix.partition }}-${{ github.run_id }}
           path: /aosp/image/
@@ -430,11 +507,15 @@ jobs:
             if [[ -f "$f" ]]; then cp "$f" /tmp/report/; fi
           done
           python3 .github/actions/rom-monitor/diagnose.py
+          if [[ -s /aosp/build.log ]]; then
+            python3 .github/actions/rom-monitor/relay.py report
+            if [[ -f /aosp/explain.log ]]; then cp /aosp/explain.log /tmp/report/; fi
+          fi
 
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: rom-spike-logs-${{ matrix.partition }}-${{ github.run_id }}-${{ github.run_attempt }}
+          name: rom-spike-logs-${{ matrix.partition }}${{ github.job != 'spike' && github.job || '' }}-${{ github.run_id }}-${{ github.run_attempt }}
           path: /tmp/report/
           retention-days: 14
 
@@ -453,7 +534,7 @@ jobs:
 
       - name: Save completed Ninja outputs after a failed or timed-out build
         id: checkpoint
-        if: failure() && steps.compile.outcome == 'failure'
+        if: failure() && env.RELAY != 'true' && steps.compile.outcome == 'failure'
         timeout-minutes: 5
         run: python3 .github/actions/rom-monitor/checkpoint.py save
 
@@ -466,7 +547,7 @@ jobs:
           key: ninja-v1-${{ github.sha }}-${{ matrix.partition }}-${{ github.run_id }}-${{ github.run_attempt }}
 
       - name: Persist compiler results even after build failure
-        if: always() && inputs.build && steps.compile.outcome != 'skipped'
+        if: always() && env.RELAY != 'true' && inputs.build && steps.compile.outcome != 'skipped'
         uses: actions/cache/save@0057852bfaa89a56745cba8c7296529d2fc39830
         timeout-minutes: 7
         continue-on-error: true
@@ -491,10 +572,36 @@ jobs:
           } >> "$GITHUB_STEP_SUMMARY"
           exit 0
 
-  package:
+  continue_system:
     needs: [prepare, spike]
+    if: needs.spike.outputs.digest != ''
+    strategy:
+      matrix:
+        partition: [system]
+    env: *partition_env
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    outputs:
+      digest: ${{ steps.handoff.outputs.digest }}
+    steps: *partition_steps
+
+  finish:
+    needs: [prepare, spike, continue_system]
+    if: needs.continue_system.outputs.digest != ''
+    strategy:
+      matrix:
+        partition: [system]
+    env: *partition_env
+    runs-on: ubuntu-24.04
+    timeout-minutes: 358
+    steps: *partition_steps
+
+  package:
+    needs: [prepare, spike, continue_system, finish]
     if: >-
       !cancelled() && inputs.build && inputs.offline_vendor_source == '' && needs.prepare.result == 'success' &&
+      (needs.spike.outputs.digest == '' || needs.continue_system.result == 'success') &&
+      (needs.continue_system.outputs.digest == '' || needs.finish.result == 'success') &&
       (needs.spike.result == 'success' || (needs.spike.result == 'skipped' && inputs.reuse_system != '' && inputs.reuse_vendor != '')) &&
       startsWith(inputs.aosp_tag, 'android-13.')
     runs-on: ubuntu-24.04
@@ -536,8 +643,16 @@ jobs:
           abi: ${{ contains(inputs.lunch_target, 'x86_64') && 'x86_64' || 'arm64-v8a' }}
           require-native-init: 'true'
 
+  lite:
+    needs: package
+    if: "!cancelled() && needs.package.result == 'success' && inputs.lunch_target == 'avm_x86_64-userdebug' && github.ref == 'refs/heads/main' && github.event.repository.visibility == 'public'"
+    uses: ./.github/workflows/rom-lite.yml
+    with:
+      abi: x86_64
+      source_run: ${{ format('{0}', github.run_id) }}
+
   failure-summary:
-    needs: [spike, package]
+    needs: [spike, continue_system, finish, package, lite]
     if: failure()
     runs-on: ubuntu-24.04
     timeout-minutes: 5

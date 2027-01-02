@@ -15,7 +15,7 @@ avm_guard_java() {
             ''|*[!0-9]*) ;;
             *) if [ "$((anon * 100))" -ge "$((limit * 75))" ]; then mode=-x; fi ;;
         esac
-        if [ "$swap" -ge 2147483648 ]; then mode=-x; fi
+        if [ -f /aosp/serialize-heavy ] || [ "$swap" -ge 2147483648 ]; then mode=-x; fi
     fi
     exec 9>>/tmp/avm-java.lock || return 1
     /usr/bin/flock "$mode" 9 || return 1

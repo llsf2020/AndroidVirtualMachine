@@ -92,11 +92,12 @@ jobs:
             packages: python3 e2fsprogs zlib1g-dev
             run: sh app/src/main/cpp/tests/native/run_rootless_tests.sh
           - suite: rom-kit
-            packages: python3 e2fsprogs android-sdk-libsparse-utils
+            packages: python3 e2fsprogs android-sdk-libsparse-utils ninja-build zstd
             run: |
               sh rom/agent/test/run_tests.sh
               bash rom/device/test.sh
               bash .github/actions/rom-monitor/test.sh
+              python3 -B .github/actions/rom-monitor/test_relay.py
               python3 -m py_compile rom/package_vrom.py scripts/generate_manifest.py
               python3 rom/test_package_slot.py
               python3 -B rom/test_lite_cache.py

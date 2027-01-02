@@ -56,9 +56,37 @@ WORKFLOW_SHA_PLUMBING = (
 )
 
 
+# The pre-relay checkpoints carry only selected intermediates. Allow exactly
+# this scheduling/transport upgrade after validating the original transition.
+RELAY_BASE = "8d72ad97cc4d08a8e3988917ebc27babd97a7fba"
+RELAY_FILES = {
+    ".github/actions/rom-monitor/build-log.py": "236e3d4fa5f952fd90013bfe2469c83a5e6126cd",
+    ".github/actions/rom-monitor/early.sh": "58b08c7b05eceb39ee85ed2ccd532aaba565775e",
+    ".github/actions/rom-monitor/java-guard.sh": "1bec0c9b9589e0c4b26dcf7e48151e36224bcaec",
+    ".github/actions/rom-monitor/monitor.sh": "c5e968b4c4de338379440f09d0b5a7852239b15e",
+    ".github/actions/rom-monitor/relay.py": "51d0f45b343fbfad7a319dfaa7aefad16cf4340c",
+    ".github/actions/rom-monitor/test_relay.py": "f210954b41bb91ed561c5473d5bf9ba040caf18b",
+    ".github/workflows/build.yml": "2414ee760608ed0902a0d5aead2656a4862ad87c",
+    ".github/workflows/rom-lite.yml": "b7b7c82f5388c88b356d3ceea32c5d3455481c55",
+    ".github/workflows/rom-spike.yml": "13f70a1cfd5dd479706f9c5a55818d45cb12cc7c",
+    "rom/README.md": "94df25b2f0c9ffecec83b9de0e3cca7b6023de6a",
+    "rom/assemble_offline.sh": "9a11d31f481f2a136b1417f6c54acdf1984be999",
+    "rom/lite_cache.py": "9f1f4d9f23d97a420b4952b4692c3e1d91db0985",
+}
+
+
 def checkpoint_compatible(old, current):
     if old == current:
         return True
+    if old in (RELAY_BASE, "2cb7446befc1cfc6ee8a3734641e503f2e9e4468") and current != RELAY_BASE:
+        changed = set(output("git", "diff", "--name-only", RELAY_BASE, current, "--").splitlines())
+        if changed - (RELAY_FILES.keys() | MONITOR_ONLY):
+            return False
+        if WORKFLOW in changed:
+            return checkpoint_compatible(old, RELAY_BASE) and all(
+                output("git", "rev-parse", current + ":" + path) == blob
+                for path, blob in RELAY_FILES.items()
+            )
     changed = set(output("git", "diff", "--name-only", old, current, "--").splitlines())
     if changed - (MONITOR_ONLY | {WORKFLOW, CHECKPOINT_STORAGE}):
         return False

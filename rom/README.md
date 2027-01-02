@@ -124,3 +124,38 @@ The cache replaces the import file only after reconstructing the exact target
 archive and verifying all digests. Import the result into a fresh test Slot.
 Existing instances and full ROM downloads remain untouched. Test artifacts
 expire after seven days. Offline cache hits continue to work after expiry.
+
+### Free System relay on public main
+
+For x86_64, choose `relay=true` in rom-spike and a maximum of three
+build jobs. The first two runners reserve 63 minutes each for handoff
+and reporting. The third reserves 33 minutes. Each runner syncs and
+checks its own source. The System parallelism ceiling falls from 3 to
+2 to 1. Heavy JVM, Rust and linker rules share one exclusive lock.
+The ARM64 targets keep their previous settings.
+
+Only a budget stop or a Docker OOM with usable Ninja output permits
+a handoff. The stopped build's complete out tree is compressed with
+Zstandard into 1 GiB volumes in a single one-day artifact. The next
+job checks the previous job's manifest digest, all volume digests,
+source revisions, run, build identity and target before extracting.
+Relay jobs read existing caches but do not save new Actions cache
+entries. Runner loss before the upload finishes still needs manual
+recovery from an earlier verified checkpoint. No retries follow a
+source error, broken archive or failed restore.
+
+Review the job summary for transfer times, compressed size and
+repeated outputs. The build-log filter samples Ninja explanations.
+A restored large graph scheduling at least 90% of its previous total
+and more than twice its prior remaining work (minimum 5000 tasks)
+stops early for review. Small Soong bootstrap counters are excluded.
+This guard applies to full handoffs with recorded graph totals only.
+
+For automatic Full and Lite XZ packaging, leave the offline Vendor
+field blank and build Vendor in the same run or reuse a valid online
+artifact. The Lite cache client accepts the successful parent run ID.
+For a local Vendor, keep the offline identity and download only the
+System partition artifact. On Linux with the ROM tools, run
+`bash rom/assemble_offline.sh SYSTEM_DIR VENDOR_DIR NEW_OUTPUT_DIR`.
+It checks both sources and digests before creating Full, Lite, XZ
+and indexed updates. Neither input directory is modified.

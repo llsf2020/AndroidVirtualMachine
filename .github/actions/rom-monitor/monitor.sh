@@ -93,6 +93,7 @@ while [[ ! -e "$dir/stop" ]]; do
     done
     (
       name="rom-progress-${ROM_PARTITION:-all}-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-$sample"
+      if [[ ${GITHUB_JOB:-spike} != spike ]]; then name="$name-$GITHUB_JOB"; fi
       # Match the inputs in the pinned upload-artifact action.yml. Only record
       # the exit status, since network errors may contain signed download URLs.
       timeout -k 5 50 env INPUT_NAME="$name" INPUT_PATH="$dir/snapshot" \

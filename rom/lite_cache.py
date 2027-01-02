@@ -186,13 +186,19 @@ def github(args):
         if not artifacts:
             run = api("runs/" + args.run)
             require(run["head_repository"]["full_name"] == repo and run["head_branch"] == "main"
-                    and run["path"] == ".github/workflows/rom-lite.yml" and run["conclusion"] == "success"
+                    and run["path"] in (".github/workflows/rom-lite.yml", ".github/workflows/rom-spike.yml")
+                    and run["conclusion"] == "success"
                     and run["event"] == "workflow_dispatch", "Expected a successful main Lite workflow")
             for item in api("runs/" + args.run + "/artifacts?per_page=100")["artifacts"]:
-                if not item["expired"]:
+                if not item["expired"] and item["name"].startswith(prefix + "-"):
                     require(item["name"] not in artifacts, "Duplicate artifact")
                     artifacts[item["name"]] = item["id"]
         key = prefix + "-" + ("XZ" if name.endswith(".vrom.xz") else name)
+        if key not in artifacts:
+            matches = api("runs/" + args.run + "/artifacts?name=" + key)["artifacts"]
+            ids = [item["id"] for item in matches if not item["expired"] and item["name"] == key]
+            require(len(ids) == 1, "Missing or ambiguous Lite artifact")
+            artifacts[key] = ids[0]
         print("Fetching", key, flush=True)
         wrapped = path.parent / "artifact.zip"
         api("artifacts/" + str(artifacts[key]) + "/zip", wrapped)

@@ -27,6 +27,7 @@ timeout -k 5 240 nice -n 15 tar --hard-dereference -C "$work/frozen" -I 'zstd -1
 # The uploader replaces only this run/attempt/partition's older slot.
 # The monitor changes slots only after upload succeeds.
 name="early-$ROM_PARTITION-$GITHUB_RUN_ID-$GITHUB_RUN_ATTEMPT-slot-$slot"
+if [[ ${GITHUB_JOB:-spike} != spike ]]; then name="$name-$GITHUB_JOB"; fi
 timeout -k 5 450 env INPUT_NAME="$name" INPUT_PATH="$work/upload" \
   INPUT_ARCHIVE=true INPUT_OVERWRITE=true INPUT_INCLUDE-HIDDEN-FILES=false \
   INPUT_IF-NO-FILES-FOUND=error INPUT_RETENTION-DAYS=2 INPUT_COMPRESSION-LEVEL=0 \

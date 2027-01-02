@@ -1,5 +1,16 @@
 name: AVM Lite
 on:
+  workflow_call:
+    inputs:
+      abi:
+        type: string
+        required: true
+      source_run:
+        type: string
+        required: true
+      base_lite_run:
+        type: string
+        default: ''
   workflow_dispatch:
     inputs:
       abi:
@@ -40,7 +51,7 @@ jobs:
           else
             [[ "$SOURCE_RUN" =~ ^[1-9][0-9]*$ ]] || exit 1
             gh api "repos/$GITHUB_REPOSITORY/actions/runs/$SOURCE_RUN" |
-              jq -e --arg repo "$GITHUB_REPOSITORY" '.head_repository.full_name == $repo and .head_branch == "main" and .path == ".github/workflows/rom-spike.yml" and .conclusion == "success"' >/dev/null
+              jq -e --arg repo "$GITHUB_REPOSITORY" --arg current "$GITHUB_RUN_ID" '.head_repository.full_name == $repo and .head_branch == "main" and .path == ".github/workflows/rom-spike.yml" and (.conclusion == "success" or ((.id | tostring) == $current and .status == "in_progress"))' >/dev/null
             arch=arm64
             if [[ "$ABI" == x86_64 ]]; then arch=x86_64; fi
             prefix="avm-test-api33-$arch-avm_$arch-userdebug-$SOURCE_RUN-"
@@ -112,7 +123,7 @@ jobs:
           if [[ -n "$BASE" ]]; then
             [[ "$BASE" =~ ^[1-9][0-9]*$ ]] || exit 1
             if gh api "repos/$GITHUB_REPOSITORY/actions/runs/$BASE" |
-              jq -e --arg repo "$GITHUB_REPOSITORY" '.head_repository.full_name == $repo and .head_branch == "main" and .event == "workflow_dispatch" and .path == ".github/workflows/rom-lite.yml" and .conclusion == "success"' >/dev/null &&
+              jq -e --arg repo "$GITHUB_REPOSITORY" '.head_repository.full_name == $repo and .head_branch == "main" and .event == "workflow_dispatch" and (.path == ".github/workflows/rom-lite.yml" or .path == ".github/workflows/rom-spike.yml") and .conclusion == "success"' >/dev/null &&
               gh run download "$BASE" -n "$index" -D prior; then
               args=(--previous prior/index.json)
               echo "Delta baseline: $BASE" >> "$GITHUB_STEP_SUMMARY"
