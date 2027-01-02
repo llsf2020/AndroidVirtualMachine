@@ -242,6 +242,86 @@ test(hosted_proc_kptr_restrict_seal_failure_closed)
 	th_teardown(&v);
 }
 
+/* Simulate the observed Android app memfd setattr denial, without
+ * changing the actual host policy. Capture the native mode just before
+ * the denied chmod; the eventual guest fd must not fake that metadata. */
+static long kptr_chmod_result, kptr_get_seals_result;
+static unsigned int kptr_native_mode;
+static int kptr_chmod_attempts;
+static int kptr_get_seals_inject;
+static bool inject_kptr_metadata_errors(long nr, const long args[6], long *ret)
+{
+	if (nr == TAWC_SYS_fcntl && args[1] == F_GET_SEALS && kptr_get_seals_inject) {
+		*ret = kptr_get_seals_result;
+		return true;
+	}
+	if (nr == TAWC_SYS_fchmod && args[1] == 0444) {
+		struct stat st;
+		kptr_chmod_attempts++;
+		kptr_native_mode = fstat((int)args[0], &st) == 0 ? (unsigned int)st.st_mode : 0;
+		*ret = kptr_chmod_result;
+		return true;
+	}
+	return deny_host_kptr(nr, args, ret);
+}
+
+test(hosted_proc_kptr_restrict_chmod_denial_needs_verified_seals)
+{
+	th_view v;
+	th_setup(&v, "proc-kptr-metadata-denied");
+	struct tawc_namespace saved = tawcroot_namespace;
+	tawcroot_namespace.session = TAWC_NS_INIT_SESSION;
+	tawcroot_namespace.init_pid = getpid();
+	const char *path = "/proc/sys/kernel/kptr_restrict";
+	kptr_host_attempts = kptr_chmod_attempts = kptr_get_seals_inject = 0;
+	tawcroot_test_raw_hook = inject_kptr_metadata_errors;
+	const long metadata_denials[] = { TAWC_EACCES, TAWC_EPERM };
+	for (size_t i = 0; i < sizeof metadata_denials / sizeof metadata_denials[0]; i++) {
+		kptr_chmod_result = metadata_denials[i];
+		long fd = th_sys(TAWC_SYS_openat, AT_FDCWD, path,
+				 O_RDONLY | O_NOFOLLOW | O_CLOEXEC, 0, 0, 0);
+		test_true(fd >= 0);
+		const int required = F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE;
+		int seals = fcntl((int)fd, F_GET_SEALS);
+		test_true(seals >= 0);
+		test_int_eq(seals & required, required);
+		struct stat st;
+		test_int_eq(fstat((int)fd, &st), 0);
+		test_true(S_ISREG(st.st_mode));
+		test_int_eq((unsigned int)st.st_mode, kptr_native_mode);
+		test_int_eq(st.st_size, 2);
+		test_int_eq(write((int)fd, "0\n", 2), -1);
+		test_int_eq(errno, EPERM);
+		test_int_eq(ftruncate((int)fd, 0), -1);
+		test_int_eq(errno, EPERM);
+		char buf[4] = {0};
+		test_int_eq(read((int)fd, buf, sizeof buf - 1), 2);
+		test_str_eq(buf, "2\n");
+		test_int_eq(close((int)fd), 0);
+		test_int_eq(th_sys(TAWC_SYS_fstatat, AT_FDCWD, path, &st, 0, 0, 0), 0);
+		test_int_eq(st.st_mode, (S_IFREG | 0444));
+		test_int_eq(th_sys(TAWC_SYS_faccessat, AT_FDCWD, path, X_OK, 0, 0, 0), TAWC_EACCES);
+	}
+	test_int_eq(kptr_chmod_attempts, 2);
+
+	/* A refused or incomplete seal readback fails BEFORE chmod. */
+	kptr_get_seals_inject = 1;
+	kptr_get_seals_result = TAWC_EACCES;
+	test_int_eq(th_sys(TAWC_SYS_openat, AT_FDCWD, path, O_RDONLY, 0, 0, 0), TAWC_EACCES);
+	kptr_get_seals_result = F_SEAL_WRITE;
+	test_int_eq(th_sys(TAWC_SYS_openat, AT_FDCWD, path, O_RDONLY, 0, 0, 0), TAWC_EIO);
+	test_int_eq(kptr_chmod_attempts, 2);
+	/* Non-permission chmod failures still fail closed. */
+	kptr_get_seals_inject = 0;
+	kptr_chmod_result = TAWC_EIO;
+	test_int_eq(th_sys(TAWC_SYS_openat, AT_FDCWD, path, O_RDONLY, 0, 0, 0), TAWC_EIO);
+	test_int_eq(kptr_chmod_attempts, 3);
+	tawcroot_test_raw_hook = NULL;
+	test_int_eq(kptr_host_attempts, 0);
+	tawcroot_namespace = saved;
+	th_teardown(&v);
+}
+
 /* --- shadow metadata: stat / statx / access ----------------------------- */
 
 /* Every shadowed absolute path, with the kind it must classify to. The

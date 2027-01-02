@@ -508,27 +508,32 @@ static long memfd_from_bytes(const char *name, const char *bytes, size_t len)
 	return memfd_from_bytes_flags(name, bytes, len, MFD_CLOEXEC, 0);
 }
 
-/* A bounded, fail-only startup diagnostic for this one shadow. The guest
- * init may have redirected stderr by the time its sysctl check runs, so
- * retain the same fixed stage/errno record in its app-private rootfs. The
+/* A bounded startup diagnostic for this one shadow: actual failures and
+ * a separately labelled, verified-seals mode warning. The guest init may
+ * have redirected stderr by the time its sysctl check runs, so retain the
+ * same fixed stage/errno record in its app-private rootfs. The
  * path is a single literal component relative to the already-open rootfs;
  * O_EXCL with O_CREAT and O_NOFOLLOW never overwrites/follows an existing
  * file or symlink. No host sysctl or host kernel log is accessed here.
  * The diagnostic never changes the operation's result. */
-static long kptr_shadow_failure(const char *stage, long error)
+static long kptr_shadow_report(const char *stage, long error, int mode_warning)
 {
-	static int logged;
-	if (__atomic_exchange_n(&logged, 1, __ATOMIC_RELAXED)) return error;
+	static int logged_error, logged_warning;
+	int *logged = mode_warning ? &logged_warning : &logged_error;
+	if (__atomic_exchange_n(logged, 1, __ATOMIC_RELAXED)) return error;
 	char message[128];
 	size_t n = 0;
 	if (tawc_str_append(message, sizeof message, &n, "tawcroot:kptr_shadow stage=") ||
 	    tawc_str_append(message, sizeof message, &n, stage) ||
 	    tawc_str_append(message, sizeof message, &n, " rc=") ||
 	    tawc_str_append_dec(message, sizeof message, &n, error) ||
+	    (mode_warning && tawc_str_append(message, sizeof message, &n,
+					    " seals=verified native_mode=unchanged")) ||
 	    tawc_str_append(message, sizeof message, &n, "\n")) return error;
 	(void)tawc_write(2, message, n);
 	if (tawcroot_rootfs_fd >= 0) {
-		long log = tawc_openat(tawcroot_rootfs_fd, ".avm-kptr-shadow-error",
+		const char *name = mode_warning ? ".avm-kptr-shadow-mode-warning" : ".avm-kptr-shadow-error";
+		long log = tawc_openat(tawcroot_rootfs_fd, name,
 				       O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
 		if (log >= 0) {
 			(void)tawc_write((int)log, message, n);
@@ -536,6 +541,11 @@ static long kptr_shadow_failure(const char *stage, long error)
 		}
 	}
 	return error;
+}
+
+static long kptr_shadow_failure(const char *stage, long error)
+{
+	return kptr_shadow_report(stage, error, 0);
 }
 
 /* There is no separate guest kernel in rootless mode, so this is only
@@ -550,12 +560,29 @@ static long open_proc_kptr_restrict_shadow(void)
 	long fd = memfd_from_bytes_flags("tawcroot-kptr-restrict", "2\n", 2,
 					 MFD_CLOEXEC | MFD_ALLOW_SEALING, &stage);
 	if (fd < 0) return kptr_shadow_failure(stage, fd);
+	const long required = F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE;
 	stage = "F_ADD_SEALS";
-	long r = tawc_fcntl((int)fd, F_ADD_SEALS,
-			    F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE);
-	if (r == 0) {
+	long r = tawc_fcntl((int)fd, F_ADD_SEALS, required);
+	if (r >= 0) {
+		/* Independently read the kernel's seals BEFORE allowing even a
+		 * metadata-only fallback. Do not return a mutable or unverified fd. */
+		stage = "F_GET_SEALS";
+		r = tawc_fcntl((int)fd, F_GET_SEALS, 0);
+		if (r >= 0 && (r & required) != required) r = TAWC_EIO;
+	}
+	if (r >= 0) {
 		stage = "fchmod";
 		r = TAWC_RAW(TAWC_SYS_fchmod, fd, 0444, 0, 0, 0, 0);
+		/* Android app SELinux may refuse chmod on its own memfd. The
+		 * path's virtual metadata is 0444, but chmod is not the content
+		 * integrity boundary: all four kernel seals have been verified,
+		 * including F_SEAL_SEAL. The immutable literal is not a runnable
+		 * executable image. Do not claim native fd mode is 0444 or change
+		 * host exec/mmap policy. Only these permission errors are nonfatal. */
+		if (r == TAWC_EACCES || r == TAWC_EPERM) {
+			(void)kptr_shadow_report(stage, r, 1);
+			return fd;
+		}
 	}
 	if (r < 0) {
 		tawc_close((int)fd);
