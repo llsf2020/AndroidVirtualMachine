@@ -478,10 +478,12 @@ static long read_all_growable(int fd, long *region, size_t *cap)
 /* Create a CLOEXEC memfd preloaded with `len` bytes and rewound to
  * offset 0. Returns the fd or -errno. */
 static long memfd_from_bytes_flags(const char *name, const char *bytes, size_t len,
-				   unsigned int flags)
+				   unsigned int flags, const char **failed_stage)
 {
+	if (failed_stage) *failed_stage = "memfd_create";
 	long memfd = tawc_memfd_create(name, flags);
 	if (memfd < 0) return memfd;
+	if (failed_stage) *failed_stage = "write";
 	size_t written = 0;
 	while (written < len) {
 		long w = tawc_write((int)memfd, bytes + written,
@@ -492,6 +494,7 @@ static long memfd_from_bytes_flags(const char *name, const char *bytes, size_t l
 		}
 		written += (size_t)w;
 	}
+	if (failed_stage) *failed_stage = "lseek";
 	long sk = tawc_lseek((int)memfd, 0, 0 /*SEEK_SET*/);
 	if (sk < 0) {
 		tawc_close((int)memfd);
@@ -502,7 +505,37 @@ static long memfd_from_bytes_flags(const char *name, const char *bytes, size_t l
 
 static long memfd_from_bytes(const char *name, const char *bytes, size_t len)
 {
-	return memfd_from_bytes_flags(name, bytes, len, MFD_CLOEXEC);
+	return memfd_from_bytes_flags(name, bytes, len, MFD_CLOEXEC, 0);
+}
+
+/* A bounded, fail-only startup diagnostic for this one shadow. The guest
+ * init may have redirected stderr by the time its sysctl check runs, so
+ * retain the same fixed stage/errno record in its app-private rootfs. The
+ * path is a single literal component relative to the already-open rootfs;
+ * O_EXCL with O_CREAT and O_NOFOLLOW never overwrites/follows an existing
+ * file or symlink. No host sysctl or host kernel log is accessed here.
+ * The diagnostic never changes the operation's result. */
+static long kptr_shadow_failure(const char *stage, long error)
+{
+	static int logged;
+	if (__atomic_exchange_n(&logged, 1, __ATOMIC_RELAXED)) return error;
+	char message[128];
+	size_t n = 0;
+	if (tawc_str_append(message, sizeof message, &n, "tawcroot:kptr_shadow stage=") ||
+	    tawc_str_append(message, sizeof message, &n, stage) ||
+	    tawc_str_append(message, sizeof message, &n, " rc=") ||
+	    tawc_str_append_dec(message, sizeof message, &n, error) ||
+	    tawc_str_append(message, sizeof message, &n, "\n")) return error;
+	(void)tawc_write(2, message, n);
+	if (tawcroot_rootfs_fd >= 0) {
+		long log = tawc_openat(tawcroot_rootfs_fd, ".avm-kptr-shadow-error",
+				       O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+		if (log >= 0) {
+			(void)tawc_write((int)log, message, n);
+			tawc_close((int)log);
+		}
+	}
+	return error;
 }
 
 /* There is no separate guest kernel in rootless mode, so this is only
@@ -513,15 +546,20 @@ static long memfd_from_bytes(const char *name, const char *bytes, size_t len)
  * the backing fd cannot reduce this value by write or truncate. */
 static long open_proc_kptr_restrict_shadow(void)
 {
+	const char *stage = "memfd_create";
 	long fd = memfd_from_bytes_flags("tawcroot-kptr-restrict", "2\n", 2,
-					 MFD_CLOEXEC | MFD_ALLOW_SEALING);
-	if (fd < 0) return fd;
+					 MFD_CLOEXEC | MFD_ALLOW_SEALING, &stage);
+	if (fd < 0) return kptr_shadow_failure(stage, fd);
+	stage = "F_ADD_SEALS";
 	long r = tawc_fcntl((int)fd, F_ADD_SEALS,
 			    F_SEAL_SEAL | F_SEAL_SHRINK | F_SEAL_GROW | F_SEAL_WRITE);
-	if (r == 0) r = TAWC_RAW(TAWC_SYS_fchmod, fd, 0444, 0, 0, 0, 0);
+	if (r == 0) {
+		stage = "fchmod";
+		r = TAWC_RAW(TAWC_SYS_fchmod, fd, 0444, 0, 0, 0, 0);
+	}
 	if (r < 0) {
 		tawc_close((int)fd);
-		return r;
+		return kptr_shadow_failure(stage, r);
 	}
 	return fd;
 }

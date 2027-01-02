@@ -205,6 +205,43 @@ test(hosted_proc_kptr_restrict_init_only_immutable)
 	th_teardown(&v);
 }
 
+/* A denied seal must not return a mutable replacement or fall through to
+ * the host sysctl. Record only one stage/errno in the isolated rootfs. */
+static bool deny_kptr_seal(long nr, const long args[6], long *ret)
+{
+	if (nr == TAWC_SYS_fcntl && args[1] == F_ADD_SEALS) {
+		*ret = TAWC_EACCES;
+		return true;
+	}
+	return deny_host_kptr(nr, args, ret);
+}
+
+test(hosted_proc_kptr_restrict_seal_failure_closed)
+{
+	th_view v;
+	th_setup(&v, "proc-kptr-seal-denied");
+	struct tawc_namespace saved = tawcroot_namespace;
+	tawcroot_namespace.session = TAWC_NS_INIT_SESSION;
+	tawcroot_namespace.init_pid = getpid();
+	kptr_host_attempts = 0;
+	tawcroot_test_raw_hook = deny_kptr_seal;
+	for (int i = 0; i < 2; i++) {
+		test_int_eq(th_sys(TAWC_SYS_openat, AT_FDCWD,
+			"/proc/sys/kernel/kptr_restrict", O_RDONLY | O_CLOEXEC, 0, 0, 0), TAWC_EACCES);
+	}
+	tawcroot_test_raw_hook = NULL;
+	test_int_eq(kptr_host_attempts, 0);
+	int log = openat(tawcroot_rootfs_fd, ".avm-kptr-shadow-error", O_RDONLY | O_NOFOLLOW);
+	test_true(log >= 0);
+	char line[128] = {0};
+	const char *expected = "tawcroot:kptr_shadow stage=F_ADD_SEALS rc=-13\n";
+	test_int_eq(read(log, line, sizeof line - 1), (ssize_t)strlen(expected));
+	test_str_eq(line, expected);
+	test_int_eq(close(log), 0);
+	tawcroot_namespace = saved;
+	th_teardown(&v);
+}
+
 /* --- shadow metadata: stat / statx / access ----------------------------- */
 
 /* Every shadowed absolute path, with the kind it must classify to. The

@@ -269,18 +269,10 @@ static long open_emulated_leaf(int dirfd, const char *path, int flags,
 			   flags & ~(O_CREAT | O_EXCL), mode);
 }
 
-static long handle_openat(const tawcroot_syscall_args *args, ucontext_t *uc)
+static long handle_openat_fetched(struct tawcroot_path_scratch *scratch,
+				  int dirfd, int flags, int mode, int *shadow_kind)
 {
-	(void)uc;
-	int dirfd = (int)args->a;
-	const char *gpath = (const char *)(uintptr_t)args->b;
-	int flags = (int)args->c;
-	int mode  = (int)args->d;
-	if (!gpath) return TAWC_EFAULT;
-	TAWCROOT_PATH_SCRATCH_AUTO(scratch);
 	char *path = scratch->buf[0];
-	long fe = fetch_guest_path(scratch, 0, gpath);
-	if (fe) return fe;
 	long gamepad = tawcroot_gamepad_open(dirfd, path, flags);
 	if (gamepad != TAWC_ENOSYS) return gamepad;
 	long binder = tawcroot_binder_open(dirfd, path, flags);
@@ -351,6 +343,7 @@ static long handle_openat(const tawcroot_syscall_args *args, ucontext_t *uc)
 	 * those requests to the corresponding host sysctl. */
 	if (shadow_read || (tawcroot_namespace.session & TAWC_NS_INIT_SESSION)) {
 		int kind = proc_shadow_classify_at(scratch, dirfd, path);
+		if (shadow_kind) *shadow_kind = kind;
 		if (kind == TAWCROOT_PROC_SHADOW_KPTR_RESTRICT) {
 			if (flags & O_DIRECTORY) return TAWC_ENOTDIR;
 			if (flags & O_PATH) return TAWC_EOPNOTSUPP;
@@ -540,6 +533,55 @@ static long handle_openat(const tawcroot_syscall_args *args, ucontext_t *uc)
 	 * so the create the guest asked for would have been real — EROFS. */
 	if (erofs_creat_retry && fd == TAWC_ENOENT) return TAWC_EROFS;
 	return fd;
+}
+
+/* Failure-only diagnosis of Android init's exact virtual sysctl read.
+ * Do not open the actual sysctl, widen the classifier, record other
+ * paths or PIDs, or change the guest syscall result. Keep the first
+ * failure in this instance's private rootfs (not the host's /proc). */
+static void kptr_classify_failure(int flags, int kind, long result)
+{
+	static int reported;
+	if (__atomic_exchange_n(&reported, 1, __ATOMIC_RELAXED)) return;
+	char text[192];
+	size_t n = 0;
+	(void)tawc_str_append(text, sizeof text, &n, "kptr open failed: init_session=");
+	(void)tawc_str_append_dec(text, sizeof text, &n, !!(tawcroot_namespace.session & TAWC_NS_INIT_SESSION));
+	(void)tawc_str_append(text, sizeof text, &n, " is_init_pid=");
+	(void)tawc_str_append_dec(text, sizeof text, &n, tawcroot_namespace.init_pid == tawc_getpid());
+	(void)tawc_str_append(text, sizeof text, &n, " flags=");
+	(void)tawc_str_append_dec(text, sizeof text, &n, flags);
+	(void)tawc_str_append(text, sizeof text, &n, " kind=");
+	(void)tawc_str_append_dec(text, sizeof text, &n, kind);
+	(void)tawc_str_append(text, sizeof text, &n, " result=");
+	(void)tawc_str_append_dec(text, sizeof text, &n, result);
+	(void)tawc_str_append(text, sizeof text, &n, "\n");
+	if (tawcroot_rootfs_fd >= 0) {
+		long fd = tawc_openat(tawcroot_rootfs_fd, ".avm-kptr-classify-error",
+				     O_WRONLY | O_CREAT | O_EXCL | O_NOFOLLOW | O_CLOEXEC, 0600);
+		if (fd >= 0) {
+			(void)tawc_write((int)fd, text, n);
+			tawc_close((int)fd);
+		}
+	}
+	(void)tawc_write(2, text, n);
+}
+
+static long handle_openat(const tawcroot_syscall_args *args, ucontext_t *uc)
+{
+	(void)uc;
+	const char *gpath = (const char *)(uintptr_t)args->b;
+	if (!gpath) return TAWC_EFAULT;
+	TAWCROOT_PATH_SCRATCH_AUTO(scratch);
+	long fe = fetch_guest_path(scratch, 0, gpath);
+	if (fe) return fe;
+	const int trace = tawc_streq(scratch->buf[0], "/proc/sys/kernel/kptr_restrict") &&
+			  tawc_streq(tawcroot_guest_exe_path, "/system/bin/init");
+	int kind = -1; /* An earlier handler returned before classification. */
+	long result = handle_openat_fetched(scratch, (int)args->a, (int)args->c,
+					   (int)args->d, trace ? &kind : 0);
+	if (trace && result < 0) kptr_classify_failure((int)args->c, kind, result);
+	return result;
 }
 
 /* Hardlink emulation, stat side. An emulated name is a symlink whose
