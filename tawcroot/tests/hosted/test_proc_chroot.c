@@ -184,9 +184,9 @@ test(hosted_proc_kptr_restrict_init_only_immutable)
 		struct stat st;
 		struct statx stx;
 		test_int_eq(th_sys(TAWC_SYS_fstatat, dirfd, name, &st, 0, 0, 0), 0);
-		test_int_eq(st.st_mode, S_IFREG | 0444);
+		test_int_eq(st.st_mode, (S_IFREG | 0444));
 		test_int_eq(th_sys(TAWC_SYS_statx, dirfd, name, 0, STATX_BASIC_STATS, &stx, 0), 0);
-		test_int_eq(stx.stx_mode, S_IFREG | 0444);
+		test_int_eq(stx.stx_mode, (S_IFREG | 0444));
 		test_int_eq(th_sys(TAWC_SYS_faccessat, dirfd, name, F_OK, 0, 0, 0), 0);
 		test_int_eq(th_sys(TAWC_SYS_faccessat, dirfd, name, R_OK, 0, 0, 0), 0);
 		test_int_eq(th_sys(TAWC_SYS_faccessat, dirfd, name, W_OK, 0, 0, 0), TAWC_EACCES);

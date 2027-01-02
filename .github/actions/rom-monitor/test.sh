@@ -158,7 +158,7 @@ grep -q "GitHub public API reachability: http=200" "$INPUT_PATH/resources.log"
 echo "$INPUT_NAME" >> "$ROM_LOG_DIR/uploads"
 if [[ $INPUT_NAME == *-4 ]]; then touch "$ROM_LOG_DIR/logs/stop"; fi
 SH
-  PATH="$temp/fake-bin:$PATH" ROM_LOG_DIR="$temp" GITHUB_RUN_ID=123 GITHUB_RUN_ATTEMPT=1 SAMPLE_SECONDS=0.25 \
+  PATH="$temp/fake-bin:$PATH" ROM_LOG_DIR="$temp" GITHUB_RUN_ID=123 GITHUB_RUN_ATTEMPT=1 GITHUB_JOB=spike SAMPLE_SECONDS=0.25 \
     timeout 12 bash monitor.sh bash "$temp/logs" "$temp/upload" > "$temp/logs/monitor.log"
   grep -qx rom-progress-system-123-1-4 "$temp/uploads"
 fi
